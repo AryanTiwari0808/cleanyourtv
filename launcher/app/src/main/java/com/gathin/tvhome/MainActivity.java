@@ -53,6 +53,7 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
+import android.view.FocusFinder;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -176,10 +177,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean advancedEffects;
     private TextView greeting;
     private View clockBlock;
-    private View btnInputs;
+    private TextView btnInputs;
     /** config show_inputs_pill: false keeps the Inputs pill hidden even when the TV has inputs. */
     private boolean showInputsPill = true;
     private TextView btnWifi;
+    private CharSequence currentWifiLabel = "";
     /** The network pill's icon as last set, so a refresh that changes nothing does not lay the top bar out again. */
     private int wifiIcon;
     /** The pills have been filled in once; later resumes refresh them after the first frame. */
@@ -827,17 +829,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             topButtons.setLayoutParams(tlp);
             topButtons.setGravity(Gravity.CENTER_VERTICAL);
         }
-        if (iconOnlyButtons) {
-            if (cfg.wifiLabelWidth > 0) btnWifi.setMaxWidth(Math.round(cfg.wifiLabelWidth * density));
-            else makeIconOnly(btnWifi);
-            makeIconOnly((TextView) btnSettings);
-        }
-        if (cfg.iconOnlyInputs) makeIconOnly((TextView) btnInputs);
+        setupExpandablePill(btnInputs, () -> getString(R.string.inputs));
+        setupExpandablePill(btnWifi, () -> currentWifiLabel != null && currentWifiLabel.length() > 0 ? currentWifiLabel : getString(R.string.wifi));
+        setupExpandablePill((TextView) btnSettings, () -> getString(launcherSettingsButton ? R.string.launcher_settings : R.string.settings));
+        View.OnFocusChangeListener scaleOnly = (view, focused) -> view.animate()
+                .scaleX(focused ? 1.05f : 1f).scaleY(focused ? 1.05f : 1f)
+                .setDuration(reducedMotion ? Motion.REDUCED_MS : 150).start();
+        btnReorder.setOnFocusChangeListener(scaleOnly);
+        btnLibraryTop.setOnFocusChangeListener(scaleOnly);
+        for (View button : topAppButtons) button.setOnFocusChangeListener(scaleOnly);
+
         iconOnlyVpn = vpnPill && cfg.iconOnlyVpn;
         if (iconOnlyVpn) {
             vpnPlainBackground = btnVpn.getBackground().getConstantState();
             vpnPlainInk = btnVpn.getCompoundDrawableTintList();
             makeIconOnly(btnVpn);
+            btnVpn.setOnFocusChangeListener(scaleOnly);
         }
         btnSettings.setOnLongClickListener(v -> {
             showSettingsMenu();
@@ -855,9 +862,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
                 return true;
             }
-            int firstButton = btnInputs.getVisibility() == View.VISIBLE ? R.id.btnInputs : firstTopButton().getId();
-            int leftButton = rtlMenuBar ? R.id.btnSettings : firstButton;
-            int rightButton = rtlMenuBar ? firstButton : R.id.btnSettings;
+            View firstBtn = firstVisibleTopButton();
+            View lastBtn = lastVisibleTopButton();
+            int leftButton = rtlMenuBar ? lastBtn.getId() : firstBtn.getId();
+            int rightButton = rtlMenuBar ? firstBtn.getId() : lastBtn.getId();
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return v.getId() == leftButton;
             return keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && v.getId() == rightButton;
         };
@@ -868,16 +876,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnReorder.setOnKeyListener(pillKeys);
         btnLibraryTop.setOnKeyListener(pillKeys);
         for (View button : topAppButtons) button.setOnKeyListener(pillKeys);
-        if (advancedEffects) {
-            List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnSettings));
-            pills.addAll(topAppButtons);
-            for (View button : pills) {
-                button.setOnFocusChangeListener((view, focused) -> view.animate()
-                        .scaleX(focused ? 1.04f : 1f).scaleY(focused ? 1.04f : 1f)
-                        .setDuration(reducedMotion ? Motion.REDUCED_MS : 160).start());
-            }
-        }
-        if (festive) applyFestiveSkin((TextView) btnInputs, (TextView) btnSettings);
+        if (festive) applyFestiveSkin(btnInputs, (TextView) btnSettings);
 
         // Hide the glass when focus leaves the tiles.
         getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener((oldF, newF) -> {
@@ -2350,7 +2349,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     rtlAppGrid, keyCode == KeyEvent.KEYCODE_DPAD_LEFT);
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            if (position < COLUMNS) return false;          // dock row: let focus move to the top bar
+            if (position < COLUMNS) {
+                View next = FocusFinder.getInstance().findNextFocus((ViewGroup) grid.getRootView(), grid.findFocus(), View.FOCUS_UP);
+                if (next == null || next.getId() == R.id.grid || next.getId() == R.id.card) {
+                    firstVisibleTopButton().requestFocus();
+                } else {
+                    next.requestFocus();
+                }
+                grid.playSoundEffect(SoundEffectConstants.NAVIGATION_UP);
+                return true;
+            }
             target = position - COLUMNS;
         } else {
             int lastRowStart = ((count - 1) / COLUMNS) * COLUMNS;
@@ -2406,14 +2414,29 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
     }
 
-    /** The first top-bar button after Inputs that is shown, in bar order (top_bar_apps, the network pill, ...); Settings is always there. */
-    private View firstTopButton() {
+    /** The first visible button in the top bar, in bar order. */
+    private View firstVisibleTopButton() {
         ViewGroup bar = findViewById(R.id.topButtons);
         for (int i = 0; i < bar.getChildCount(); i++) {
             View button = bar.getChildAt(i);
-            if (button != btnInputs && button.getVisibility() == View.VISIBLE) return button;
+            if (button.getVisibility() == View.VISIBLE) return button;
         }
         return findViewById(R.id.btnSettings);
+    }
+
+    /** The last visible button in the top bar, in bar order. */
+    private View lastVisibleTopButton() {
+        ViewGroup bar = findViewById(R.id.topButtons);
+        for (int i = bar.getChildCount() - 1; i >= 0; i--) {
+            View button = bar.getChildAt(i);
+            if (button.getVisibility() == View.VISIBLE) return button;
+        }
+        return findViewById(R.id.btnSettings);
+    }
+
+    /** The first top-bar button after Inputs that is shown, in bar order (top_bar_apps, the network pill, ...); Settings is always there. */
+    private View firstTopButton() {
+        return firstVisibleTopButton();
     }
 
     /** top_bar_apps buttons, in bar order. */
@@ -2844,13 +2867,21 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             text = stub || icon == R.drawable.ic_ethernet ? "" : name;
             SpannableString label = new SpannableString(text + " " + badge);
             label.setSpan(span, text.length() + 1, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (!TextUtils.equals(btnWifi.getText(), label)) btnWifi.setText(label);
-        } else if (!TextUtils.equals(btnWifi.getText(), text)) {
-            btnWifi.setText(text);
-        }
-        if (wifiIconOnly) {
-            btnWifi.setContentDescription(btnWifi.getText());
-            btnWifi.setText(null);
+            currentWifiLabel = label;
+            if (btnWifi.hasFocus()) {
+                btnWifi.setText(label);
+            } else {
+                btnWifi.setContentDescription(label);
+                btnWifi.setText(null);
+            }
+        } else {
+            currentWifiLabel = text;
+            if (btnWifi.hasFocus()) {
+                btnWifi.setText(text);
+            } else {
+                btnWifi.setContentDescription(text);
+                btnWifi.setText(null);
+            }
         }
         if (festive && diya != null) {
             if (online && flame == 0) flame = 3;   // online some other way (cellular, USB tethering)
@@ -2899,6 +2930,50 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         pill.setPaddingRelative(pad, 0, pad, 0);
         pill.setCompoundDrawablePadding(0);
         pill.getLayoutParams().width = Math.round(42 * density);
+    }
+
+    private void setPillCompact(TextView pill, boolean compact, CharSequence label) {
+        if (pill == null) return;
+        ViewGroup.LayoutParams lp = pill.getLayoutParams();
+        if (lp == null) return;
+        pill.setSingleLine(true);
+        if (compact) {
+            if (label != null && label.length() > 0) {
+                pill.setContentDescription(label);
+            }
+            pill.setText(null);
+            int pad = Math.round(10 * density);
+            pill.setPaddingRelative(pad, 0, pad, 0);
+            pill.setCompoundDrawablePadding(0);
+            lp.width = Math.round(42 * density);
+            pill.setLayoutParams(lp);
+            pill.animate()
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(reducedMotion ? Motion.REDUCED_MS : 150).start();
+        } else {
+            if (label != null) {
+                pill.setText(label);
+            }
+            int padStart = Math.round(16 * density);
+            int padEnd = Math.round(20 * density);
+            pill.setPaddingRelative(padStart, 0, padEnd, 0);
+            pill.setCompoundDrawablePadding(Math.round(9 * density));
+            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            pill.setLayoutParams(lp);
+            pill.animate()
+                    .scaleX(1.05f).scaleY(1.05f)
+                    .setDuration(reducedMotion ? Motion.REDUCED_MS : 150).start();
+        }
+    }
+
+    private void setupExpandablePill(TextView pill, java.util.function.Supplier<CharSequence> labelSupplier) {
+        if (pill == null) return;
+        CharSequence initialLabel = labelSupplier.get();
+        setPillCompact(pill, true, initialLabel);
+        pill.setOnFocusChangeListener((v, focused) -> {
+            CharSequence label = labelSupplier.get();
+            setPillCompact(pill, !focused, label);
+        });
     }
 
     // ---- festive skin ------------------------------------------------------------------------------
