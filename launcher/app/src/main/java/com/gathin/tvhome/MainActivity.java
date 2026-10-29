@@ -358,9 +358,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             boolean validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
             // open_on_start_network_wait: the boot's app opens on the first validated network.
             if (validated && startPending != null) handler.post(openWhenOnline);
-            if (validated == lastValidated) return;
-            lastValidated = validated;
-            if (wifiNoInternetTint != null) handler.post(MainActivity.this::updateWifiLabel);
+            handler.post(MainActivity.this::updateWifiLabel);
         }
     };
     /** Shows the Inputs pill once the TV registers an input: at boot HDMI inputs can appear after Home is shown. */
@@ -803,13 +801,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         iconOnlyButtons = cfg.iconOnlyButtons;
         topMenu = cfg.topMenu;
         wifiIconOnly = iconOnlyButtons && cfg.wifiLabelWidth <= 0;
-        if (cfg.wifiStatusColor) {
-            wifiPlainTint = btnWifi.getCompoundDrawableTintList();
-            wifiOnlineTint = getColorStateList(R.color.pill_icon_online);
-            if (cfg.wifiStatusWarnings) {
-                wifiNoInternetTint = getColorStateList(R.color.pill_icon_no_internet);
-                wifiOfflineTint = getColorStateList(R.color.pill_icon_offline);
-            }
+        wifiPlainTint = btnWifi.getCompoundDrawableTintList();
+        wifiOnlineTint = getColorStateList(R.color.pill_icon_online);
+        wifiGreyTint = getColorStateList(R.color.pill_icon_grey);
+        if (cfg.wifiStatusColor && cfg.wifiStatusWarnings) {
+            wifiNoInternetTint = getColorStateList(R.color.pill_icon_no_internet);
+            wifiOfflineTint = getColorStateList(R.color.pill_icon_offline);
         }
         if (cfg.topMenu) {
             // One gear: Inputs and Wi-Fi move into its dropdown. The Wi-Fi pill stays hidden but keeps its
@@ -2797,14 +2794,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** Shows the Wi-Fi network name on the button when we can read it, otherwise the connection type. */
     private void updateWifiLabel() {
         String text = getString(R.string.wifi);
-        boolean vpn = false, online = false, validated = false;
+        boolean vpn = false, online = false, validated = false, wifi = false, ethernet = false;
         int icon = R.drawable.ic_wifi;
         // The diya's flame: 0 is out (offline), 1 to 4 follow the Wi-Fi signal, Ethernet burns steady at 4.
         int flame = 0;
         boolean steady = false;
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            boolean wifi = false, ethernet = false;
             // All networks, not just the active one: with a VPN up the active network is the VPN itself.
             for (Network net : cm != null ? cm.getAllNetworks() : new Network[0]) {
                 NetworkCapabilities caps = cm.getNetworkCapabilities(net);
@@ -2892,10 +2888,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 wifiIcon = icon;
                 btnWifi.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0);
             }
-            ColorStateList tint = online ? wifiOnlineTint : wifiPlainTint;
-            // wifi_status_warnings: orange while connected but not validated (a captive portal), red while offline.
-            if (wifiNoInternetTint != null) tint = !online ? wifiOfflineTint : validated ? wifiOnlineTint : wifiNoInternetTint;
-            if (wifiOnlineTint != null && btnWifi.getCompoundDrawableTintList() != tint) {
+            boolean wifiConnected = wifi && online;
+            if (wifiConnected != lastWifiConnected) {
+                lastWifiConnected = wifiConnected;
+                btnWifi.setBackgroundResource(wifiConnected ? R.drawable.pill_bg_wifi_online : R.drawable.pill_bg);
+                int pad = Math.round((btnWifi.hasFocus() ? 16 : 10) * density);
+                int padEnd = Math.round((btnWifi.hasFocus() ? 20 : 10) * density);
+                btnWifi.setPaddingRelative(pad, 0, padEnd, 0);
+            }
+            ColorStateList tint = wifiConnected ? wifiOnlineTint : wifiGreyTint;
+            if (wifiNoInternetTint != null && !online) tint = wifiOfflineTint;
+            if (btnWifi.getCompoundDrawableTintList() != tint) {
                 btnWifi.setCompoundDrawableTintList(tint);
             }
         }
@@ -2911,7 +2914,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** icon_only_buttons without wifi_label_width: the Wi-Fi pill shows no network name. */
     private boolean wifiIconOnly;
     /** config.xml wifi_status_color: the Wi-Fi icon's green while online and its usual pill colours; null while off. */
-    private ColorStateList wifiOnlineTint, wifiPlainTint;
+    private ColorStateList wifiOnlineTint, wifiPlainTint, wifiGreyTint;
+    private boolean lastWifiConnected;
     /** wifi_status_warnings (with wifi_status_color): orange without internet, red offline; null while off. */
     private ColorStateList wifiNoInternetTint, wifiOfflineTint;
     /** The app library button in the top bar (library_button). */
