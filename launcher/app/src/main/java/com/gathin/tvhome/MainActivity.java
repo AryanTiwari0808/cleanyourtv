@@ -2997,9 +2997,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (wifiConnected != lastWifiConnected) {
                 lastWifiConnected = wifiConnected;
                 btnWifi.setBackgroundResource(wifiConnected ? R.drawable.pill_bg_wifi_online : R.drawable.pill_bg);
-                int pad = Math.round((btnWifi.hasFocus() ? 16 : 10) * density);
-                int padEnd = Math.round((btnWifi.hasFocus() ? 20 : 10) * density);
-                btnWifi.setPaddingRelative(pad, 0, padEnd, 0);
+                setPillCompact(btnWifi, !btnWifi.hasFocus(), currentWifiLabel != null && currentWifiLabel.length() > 0 ? currentWifiLabel : getString(R.string.wifi));
             }
             ColorStateList tint = wifiConnected ? wifiOnlineTint : wifiGreyTint;
             if (wifiNoInternetTint != null && !online) tint = wifiOfflineTint;
@@ -3051,6 +3049,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 pill.setContentDescription(label);
             }
             pill.setText(null);
+            pill.setMinWidth(0);
+            pill.setMinimumWidth(0);
             int pad = Math.round(10 * density);
             pill.setPaddingRelative(pad, 0, pad, 0);
             pill.setCompoundDrawablePadding(0);
@@ -3788,31 +3788,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private void applyTopButtonSize(boolean large) {
-        ViewGroup bar = findViewById(R.id.topButtons);
-        if (bar == null) return;
-        for (int i = 0; i < bar.getChildCount(); i++) {
-            View child = bar.getChildAt(i);
-            if (child instanceof TextView) {
-                TextView tv = (TextView) child;
-                if (!large) {
-                    tv.setText("");
-                    int pad = Math.round(10 * density);
-                    tv.setPaddingRelative(pad, 0, pad, 0);
-                    tv.setCompoundDrawablePadding(0);
-                    ViewGroup.LayoutParams lp = tv.getLayoutParams();
-                    lp.width = Math.round(42 * density);
-                    tv.setLayoutParams(lp);
-                } else {
-                    int padStart = Math.round(16 * density);
-                    int padEnd = Math.round(20 * density);
-                    tv.setPaddingRelative(padStart, 0, padEnd, 0);
-                    tv.setCompoundDrawablePadding(Math.round(9 * density));
-                    ViewGroup.LayoutParams lp = tv.getLayoutParams();
-                    lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-                    tv.setLayoutParams(lp);
-                }
-            }
-        }
+        TextView settings = findViewById(R.id.btnSettings);
+        if (settings != null) setPillCompact(settings, !settings.hasFocus(), getString(launcherSettingsButton ? R.string.launcher_settings : R.string.settings));
+        if (btnWifi != null) setPillCompact(btnWifi, !btnWifi.hasFocus(), currentWifiLabel != null && currentWifiLabel.length() > 0 ? currentWifiLabel : getString(R.string.wifi));
+        if (btnInputs != null) setPillCompact(btnInputs, !btnInputs.hasFocus(), getString(R.string.inputs));
     }
 
     private void applyCustomWallpaper(String wp) {
