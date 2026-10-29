@@ -3862,12 +3862,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
         // 1. App name position
         String namePos = prefs.getString("name_position", "above");
-        if ("below".equals(namePos)) {
-            if (hero != null) hero.setVisibility(View.GONE);
-            if (adapter != null) adapter.setRestNameAlpha(0.75f);
-        } else {
-            if (hero != null) hero.setVisibility(View.VISIBLE);
-            if (adapter != null) adapter.setRestNameAlpha(0f);
+        boolean nameBelow = "below".equals(namePos);
+        if (hero != null) {
+            hero.setVisibility(nameBelow ? View.GONE : View.VISIBLE);
+        }
+        if (adapter != null) {
+            adapter.setNameBelowMode(nameBelow);
+        }
+        if (dockDecoration != null) {
+            dockDecoration.setShowNamesBelow(nameBelow);
+            grid.invalidateItemDecorations();
         }
 
         // 2. Top-button size

@@ -34,8 +34,14 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         shaderTop = Float.NaN;
     }
 
+    void setShowNamesBelow(boolean show) {
+        this.namesRoom = show ? 34 * density : (defaultNames ? 22 * density : 0);
+        shaderTop = Float.NaN;
+    }
+
     /** Extra band below the tiles for their names (always_show_names), in px. */
-    private final float namesRoom;
+    private float namesRoom;
+    private final boolean defaultNames;
     /** Light glass like the top bar's pills (config.xml dock_glass): a white tint that fades downwards. */
     private final boolean lightGlass;
     /** Padding all round the tiles equal to the gap between them (config.xml dock_even_padding). */
@@ -65,6 +71,7 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         this.singleRow = singleRow;
         this.bandAll = singleRow && bandAll;
         this.density = density;
+        this.defaultNames = names;
         this.namesRoom = names ? 22 * density : 0;
         this.lightGlass = lightGlass;
         this.evenPadding = evenPadding;
@@ -98,7 +105,7 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         int pos = parent.getChildAdapterPosition(view);
         if (pos >= 0 && (singleRow || pos < dockSize)) {
             outRect.top = (int) (6 * density);
-            outRect.bottom = (int) (12 * density);
+            outRect.bottom = (int) ((namesRoom > 0 ? 34 + 12 : 12) * density);
         }
     }
 

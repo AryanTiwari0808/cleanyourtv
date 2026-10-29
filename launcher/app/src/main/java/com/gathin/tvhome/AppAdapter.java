@@ -189,6 +189,14 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final boolean singleRow;
     /** config always_show_names: the alpha of an unfocused tile's name (0 hides it). */
     private float restNameAlpha;
+    private boolean nameBelowMode;
+
+    void setNameBelowMode(boolean nameBelow) {
+        if (this.nameBelowMode != nameBelow) {
+            this.nameBelowMode = nameBelow;
+            notifyDataSetChanged();
+        }
+    }
 
     void setRestNameAlpha(float alpha) {
         this.restNameAlpha = alpha;
@@ -571,10 +579,22 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         // The dock has no labels, unless always_show_names asks for them (DockDecoration then makes room in the band).
         // In a single row every tile is the dock's kind: the big title above names it.
         boolean dockKind = dockRow && (singleRow || position < dockSize);
-        h.name.setVisibility(dockKind && restNameAlpha == 0f ? View.INVISIBLE : View.VISIBLE);
         h.inDock = dockKind;
+        h.nameBelowMode = nameBelowMode;
         boolean focused = h.card.isFocused();   // a rebind after reload() can hit the focused tile
-        h.name.setAlpha(focused ? 1f : restNameAlpha);
+        if (dockKind) {
+            if (nameBelowMode) {
+                h.name.setVisibility(focused ? View.VISIBLE : View.INVISIBLE);
+                h.name.setAlpha(focused ? 1f : 0f);
+                h.name.setTranslationY(focused ? 2f * ctx.getResources().getDisplayMetrics().density : 0f);
+            } else {
+                h.name.setVisibility(View.INVISIBLE);
+                h.name.setAlpha(0f);
+            }
+        } else {
+            h.name.setVisibility(dockKind && restNameAlpha == 0f ? View.INVISIBLE : View.VISIBLE);
+            h.name.setAlpha(focused ? 1f : restNameAlpha);
+        }
         h.card.setScaleX(focused && animations ? focusScale() : 1f);
         h.card.setScaleY(focused && animations ? focusScale() : 1f);
         h.card.setTranslationY(focused && advancedEffects && !dockKind ? -4f * ctx.getResources().getDisplayMetrics().density : 0f);
@@ -1006,6 +1026,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         final boolean overshoot;
         /** A dock tile: it grows in place without advanced_effects' lift, which reads as off-centre in the band (#2135). */
         boolean inDock;
+        boolean nameBelowMode;
 
         Holder(View v, TileListener listener, boolean animations, boolean advancedEffects,
                boolean reducedMotion, float restNameAlpha, boolean overshoot) {
@@ -1053,8 +1074,19 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     view.setTranslationZ(0f);
                     banner.setScaleX(1f);
                     banner.setScaleY(1f);
-                    name.setAlpha(focused ? 1f : restNameAlpha);
-                    name.setTranslationY(0f);
+                    if (inDock) {
+                        if (!nameBelowMode) {
+                            name.setVisibility(View.INVISIBLE);
+                            name.setAlpha(0f);
+                        } else {
+                            name.setVisibility(focused ? View.VISIBLE : View.INVISIBLE);
+                            name.setAlpha(focused ? 1f : 0f);
+                            name.setTranslationY(focused ? 2f * density : 0f);
+                        }
+                    } else {
+                        name.setAlpha(focused ? 1f : restNameAlpha);
+                        name.setTranslationY(0f);
+                    }
                 } else if (reducedMotion) {
                     // A short zoom with no hardware layer: building a layer for so short an animation costs more
                     // frames than it saves. The name just appears instead of fading.
@@ -1064,11 +1096,19 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                             .setDuration(focused ? Motion.REDUCED_MS : 60)
                             .setInterpolator(new DecelerateInterpolator())
                             .start();
-                    name.setAlpha(focused ? 1f : restNameAlpha);
-                    // Same place as the full motion's slide ends: the layout's -6dp is only its starting point, and
-                    // left there the name overlaps the zoomed tile.
-                    // Only on focus: snapping it back to -6dp while it fades out would jump it up over the tile.
-                    if (focused) name.setTranslationY(density * 4f);
+                    if (inDock) {
+                        if (!nameBelowMode) {
+                            name.setVisibility(View.INVISIBLE);
+                            name.setAlpha(0f);
+                        } else {
+                            name.setVisibility(focused ? View.VISIBLE : View.INVISIBLE);
+                            name.setAlpha(focused ? 1f : 0f);
+                            name.setTranslationY(focused ? 2f * density : 0f);
+                        }
+                    } else {
+                        name.setAlpha(focused ? 1f : restNameAlpha);
+                        if (focused) name.setTranslationY(density * 4f);
+                    }
                 } else {
                     view.animate().scaleX(s).scaleY(s)
                             .translationY(focused && advancedEffects && !inDock ? -4f * density : 0f)
@@ -1081,9 +1121,24 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                         banner.animate().scaleX(focused ? 1.035f : 1f).scaleY(focused ? 1.035f : 1f)
                                 .setDuration(280).start();
                     }
-                    name.animate().alpha(focused ? 1f : restNameAlpha)
-                            .translationY(focused ? density * 4f : -density * 6f)
-                            .setDuration(220).start();
+                    if (inDock) {
+                        if (!nameBelowMode) {
+                            name.setVisibility(View.INVISIBLE);
+                            name.setAlpha(0f);
+                        } else {
+                            if (focused) {
+                                name.setVisibility(View.VISIBLE);
+                                name.setTranslationY(2f * density);
+                                name.animate().alpha(1f).setDuration(160).start();
+                            } else {
+                                name.animate().alpha(0f).setDuration(120).withEndAction(() -> name.setVisibility(View.INVISIBLE)).start();
+                            }
+                        }
+                    } else {
+                        name.animate().alpha(focused ? 1f : restNameAlpha)
+                                .translationY(focused ? density * 4f : -density * 6f)
+                                .setDuration(220).start();
+                    }
                 }
                 int pos = getBindingAdapterPosition();
                 if (focused && listener != null && pos != RecyclerView.NO_POSITION) {
