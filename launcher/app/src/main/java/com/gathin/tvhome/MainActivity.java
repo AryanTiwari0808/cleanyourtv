@@ -178,6 +178,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private TextView greeting;
     private View clockBlock;
     private TextView btnInputs;
+    private String activeHdmiInputId;
+    private final Map<String, Long> hdmiConnectedTimes = new HashMap<>();
     /** config show_inputs_pill: false keeps the Inputs pill hidden even when the TV has inputs. */
     private boolean showInputsPill = true;
     private TextView btnWifi;
@@ -366,11 +368,24 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         @Override
         public void onInputAdded(String inputId) {
             updateInputsButton();
+            updateHdmiState();
         }
 
         @Override
         public void onInputRemoved(String inputId) {
             updateInputsButton();
+            hdmiConnectedTimes.remove(inputId);
+            updateHdmiState();
+        }
+
+        @Override
+        public void onInputStateChanged(String inputId, int state) {
+            if (state == TvInputManager.INPUT_STATE_CONNECTED) {
+                hdmiConnectedTimes.put(inputId, SystemClock.elapsedRealtime());
+            } else {
+                hdmiConnectedTimes.remove(inputId);
+            }
+            updateHdmiState();
         }
     };
     /** Listens for any VPN coming up or going down, even one this app's traffic is excluded from. */
@@ -644,6 +659,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     AnimationUtils.loadAnimation(this, R.anim.tile_enter), 0.06f));
         }
         adapter = new AppAdapter(this, this, COLUMNS, cfg);
+        updateHdmiState();
         dockApps = cfg.dockApps;
         fillDockLeavesSlots = !cfg.fillDock;
         Order savedOrder = Order.load(Order.file(this));
@@ -1047,6 +1063,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         } else {
             updateWifiLabel();
             updateInputsButton();
+            updateHdmiState();
             pillsShown = true;
         }
         if (showStats) startStats();
@@ -2784,6 +2801,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     if (isDestroyed()) return;
                     updateWifiLabel();
                     updateInputsButton();
+                    updateHdmiState();
                 });
                 return true;
             }
@@ -3102,6 +3120,91 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** Every settings entry shares the standard intent and the vendor fallback (SystemSettings). */
     private Intent systemIntent(String standardAction) {
         return SystemSettings.intent(this, standardAction);
+    }
+
+    private boolean isHdmi1(TvInputInfo info) {
+        if (info == null) return false;
+        String id = info.getId();
+        if (id.endsWith("/HW3")) return true;
+        CharSequence label = info.loadLabel(this);
+        if (label != null) {
+            String l = label.toString().toLowerCase(Locale.ROOT);
+            if (l.contains("hdmi 1") || l.contains("hdmi1") || l.equals("1")) return true;
+        }
+        return id.toLowerCase(Locale.ROOT).contains("hdmi1") || id.toLowerCase(Locale.ROOT).contains("hdmi_1");
+    }
+
+    private String getFallbackHdmiInputId() {
+        TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+        if (tim != null) {
+            for (TvInputInfo info : tim.getTvInputList()) {
+                if (info.getType() == TvInputInfo.TYPE_HDMI && isHdmi1(info)) {
+                    return info.getId();
+                }
+            }
+            for (TvInputInfo info : tim.getTvInputList()) {
+                if (info.getType() == TvInputInfo.TYPE_HDMI) {
+                    return info.getId();
+                }
+            }
+        }
+        return "com.mediatek.tvinput/.hdmi.HDMIInputService/HW3";
+    }
+
+    private void updateHdmiState() {
+        TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+        String fallback = getFallbackHdmiInputId();
+        if (tim == null) {
+            activeHdmiInputId = null;
+            if (adapter != null) {
+                adapter.setHdmiState(false, null, fallback);
+                adapter.setHdmiActive(false, null);
+            }
+            return;
+        }
+
+        List<TvInputInfo> inputs = tim.getTvInputList();
+        List<TvInputInfo> activeHdmiList = new ArrayList<>();
+
+        for (TvInputInfo info : inputs) {
+            if (info.getType() != TvInputInfo.TYPE_HDMI) continue;
+            String id = info.getId();
+            int state = tim.getInputState(id);
+            if (state == TvInputManager.INPUT_STATE_CONNECTED) {
+                activeHdmiList.add(info);
+                if (!hdmiConnectedTimes.containsKey(id)) {
+                    hdmiConnectedTimes.put(id, SystemClock.elapsedRealtime());
+                }
+            } else {
+                hdmiConnectedTimes.remove(id);
+            }
+        }
+
+        TvInputInfo chosen = null;
+        long latestTime = -1;
+        for (TvInputInfo info : activeHdmiList) {
+            long time = hdmiConnectedTimes.getOrDefault(info.getId(), 0L);
+            if (chosen == null || time > latestTime) {
+                chosen = info;
+                latestTime = time;
+            } else if (time == latestTime && isHdmi1(info)) {
+                chosen = info;
+            }
+        }
+
+        if (chosen != null) {
+            activeHdmiInputId = chosen.getId();
+            if (adapter != null) {
+                adapter.setHdmiState(true, activeHdmiInputId, fallback);
+                adapter.setHdmiActive(true, activeHdmiInputId);
+            }
+        } else {
+            activeHdmiInputId = null;
+            if (adapter != null) {
+                adapter.setHdmiState(false, null, fallback);
+                adapter.setHdmiActive(false, null);
+            }
+        }
     }
 
     /** Hides the Inputs pill when it would have nothing to list: streaming boxes have no HDMI-in, AV or tuner. */

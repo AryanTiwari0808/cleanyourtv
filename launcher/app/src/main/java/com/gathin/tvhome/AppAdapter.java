@@ -66,7 +66,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     static final class Entry {
-        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3;
+        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3, HDMI = 4;
 
         final int kind;
         final String label;
@@ -221,6 +221,42 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     /** Packages drawn from their icon and name even when they have a banner (config.xml icon_tiles). */
     private final Set<String> iconTiles;
     private final List<Entry> items = new ArrayList<>();
+    private boolean hdmiActive;
+    private String activeHdmiInputId;
+    private String fallbackHdmiInputId;
+
+    void setHdmiState(boolean active, String activeInputId, String fallbackInputId) {
+        this.hdmiActive = active;
+        this.activeHdmiInputId = activeInputId;
+        this.fallbackHdmiInputId = fallbackInputId;
+    }
+
+    boolean isHdmiActive() {
+        return hdmiActive;
+    }
+
+    void setHdmiActive(boolean active, String activeInputId) {
+        this.activeHdmiInputId = activeInputId;
+        if (this.hdmiActive == active) return;
+        this.hdmiActive = active;
+        int currentIndex = -1;
+        Entry hdmiEntry = null;
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i).kind == Entry.HDMI) {
+                currentIndex = i;
+                hdmiEntry = items.get(i);
+                break;
+            }
+        }
+        if (currentIndex == -1 || hdmiEntry == null) return;
+        int targetIndex = active ? 0 : items.size() - 1;
+        if (currentIndex != targetIndex) {
+            items.remove(currentIndex);
+            items.add(targetIndex, hdmiEntry);
+            notifyItemMoved(currentIndex, targetIndex);
+            notifyItemRangeChanged(0, items.size());
+        }
+    }
 
     AppAdapter(Context ctx, TileListener listener, int dockSize, Config cfg) {
         this.ctx = ctx;
@@ -326,6 +362,15 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             if (ca != cb) return ca ? -1 : 1;
             return a.label.compareToIgnoreCase(b.label);
         });
+        Drawable hdmiBanner = ctx.getDrawable(R.drawable.banner_hdmi);
+        Entry hdmiEntry = new Entry(Entry.HDMI, ctx.getString(R.string.hdmi),
+                new ComponentName(ctx.getPackageName(), "com.gathin.tvhome.HdmiInput"),
+                hdmiBanner, null, null, 0xFF0A84FF);
+        if (hdmiActive) {
+            fresh.add(0, hdmiEntry);
+        } else {
+            fresh.add(hdmiEntry);
+        }
         // Retain the optional Default-home tile until dependent tile-ordering work is merged.
         if (showHomeSettings
                 && pm.resolveActivity(new Intent(Settings.ACTION_HOME_SETTINGS), 0) != null) {
@@ -509,6 +554,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
         h.card.setOnClickListener(v -> launch(e));
         h.card.setOnLongClickListener(v -> {
+            if (e.kind == Entry.HDMI) return true;
             if (tileMenu) {
                 int pos = h.getBindingAdapterPosition();
                 if (pos != RecyclerView.NO_POSITION) listener.onTileLongPress(pos, v);
@@ -526,6 +572,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     /** Opens the tile's activity by explicit component, with no extras: a card can name nothing else. */
     private void launch(Entry e) {
+        if (e.kind == Entry.HDMI) {
+            String targetId = activeHdmiInputId != null ? activeHdmiInputId : fallbackHdmiInputId;
+            if (targetId != null) listener.onOpenInput(targetId);
+            return;
+        }
         if (e.kind == Entry.HOME_SETTINGS) {
             ctx.startActivity(new Intent(ctx, HomeSettingsActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -578,7 +629,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     @Override
     public long getItemId(int position) {
-        return isLibraryAt(position) ? Long.MIN_VALUE : items.get(position).component.flattenToShortString().hashCode();
+        if (isLibraryAt(position)) return Long.MIN_VALUE;
+        Entry e = items.get(position);
+        if (e.kind == Entry.HDMI) return Long.MAX_VALUE - 1;
+        return e.component.flattenToShortString().hashCode();
     }
 
     /** Uses this saved order and dock size from the next reload() (Order.ranks, Order.docked). */
@@ -592,6 +646,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
      * the owner moved into the dock stays there (#499); else a dock_apps entry.
      */
     private boolean isDocked(Entry e) {
+        if (e.kind == Entry.HDMI) return hdmiActive;
         if (savedDocked < 0) return favourites.contains(e.pkg);
         Integer rank = savedRanks.get(e.component.flattenToShortString());
         return rank != null && rank < savedDocked;
@@ -617,7 +672,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         List<String> keys = new ArrayList<>();
         for (int i = 0; i < movableCount(); i++) {
             Entry e = items.get(i);
-            if (e.kind != Entry.EMPTY) keys.add(e.component.flattenToShortString());
+            if (e.kind != Entry.EMPTY && e.kind != Entry.HDMI) keys.add(e.component.flattenToShortString());
         }
         return keys;
     }
