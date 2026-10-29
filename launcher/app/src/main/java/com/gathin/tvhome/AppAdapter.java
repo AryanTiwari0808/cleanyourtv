@@ -188,7 +188,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     /** config single_row: tiles sit in one sideways row, each as wide as a grid column would be. */
     private final boolean singleRow;
     /** config always_show_names: the alpha of an unfocused tile's name (0 hides it). */
-    private final float restNameAlpha;
+    private float restNameAlpha;
+
+    void setRestNameAlpha(float alpha) {
+        this.restNameAlpha = alpha;
+        notifyDataSetChanged();
+    }
     /** cinematic_home: only then does a launch record the last-opened app the shelf uses. */
     private final boolean cinematic;
     /** Dock order (config.xml dock_apps, or a theme's config.json). */

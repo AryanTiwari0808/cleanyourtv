@@ -68,6 +68,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.PopupWindow;
+import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -150,6 +151,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private LinearLayout heroDots;
     private LinearLayout dockDots;
     private boolean layerSwitching;
+    private DockDecoration dockDecoration;
+    private ImageView customWallpaper;
+    private Bitmap customWallpaperBitmap;
+    private boolean arrangingApps;
+    private int pickedUpIndex = -1;
     /** Cinematic top shelf (config.xml, cinematic_home): the focused dock app's artwork behind a larger shelf. */
     private boolean cinematic;
     /** config.xml ambient_glow, overridable by a theme. Off: the glow view is gone and no fade or colour animator
@@ -509,6 +515,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         heroMeta = findViewById(R.id.heroMeta);
         heroDots = findViewById(R.id.heroDots);
         dockDots = findViewById(R.id.dockDots);
+        customWallpaper = findViewById(R.id.customWallpaper);
         heroArt = findViewById(R.id.heroArt);
         cinematic = cfg.cinematicHome;
         glowStyle = cfg.glowStyle;
@@ -653,8 +660,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             public void onChildViewDetachedFromWindow(@NonNull View v) {
             }
         });
-        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
-                singleRow, cfg.dockBandAll));
+        dockDecoration = new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
+                singleRow, cfg.dockBandAll);
+        if (dockRow) grid.addItemDecoration(dockDecoration);
         if (cfg.fadeRows) TopFade.attach(grid, 48 * density);
         // Reduced motion: the tiles are simply there, with no entrance (reloadApps skips it there too).
         if (animations && !reducedMotion) {
@@ -1026,6 +1034,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onResume() {
         super.onResume();
+        applyCustomizations();
         resumed = true;
         // A festival that started or ended while Home was in the background: rebuild with or without it.
         if (festive != festival.active(LocalDate.now())) {
@@ -1097,6 +1106,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 2001) {
+            applyCustomizations();
+            if (data != null && "arrange".equals(data.getStringExtra("action"))) {
+                startArrangeApps();
+            }
+            return;
+        }
         if (requestCode == LAUNCHER_SETTINGS_REQUEST && resultCode == RESULT_OK
                 && data != null && data.getBooleanExtra(LauncherSettingsActivity.EXTRA_REORDER, false)) {
             getIntent().putExtra(LauncherSettingsActivity.EXTRA_REORDER, true);
@@ -1352,6 +1368,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (arrangingApps) return dispatchArrangeApps(event);
         // Vendor keys (TCL Netflix button, 4062) never reach the key services, only the focused window.
         if (event.getKeyCode() >= 1000 && RemoteKeys.handle(this, event, homeAppKeys.get(event.getKeyCode()), null)) return true;
         if (handleSettingsKey(event)) return true;
@@ -3767,7 +3784,247 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     public void onCustomizeRequested() {
-        Toast.makeText(this, R.string.customize, Toast.LENGTH_SHORT).show();
+        startActivityForResult(new Intent(this, CustomizeActivity.class), 2001);
+    }
+
+    private void applyTopButtonSize(boolean large) {
+        ViewGroup bar = findViewById(R.id.topButtons);
+        if (bar == null) return;
+        for (int i = 0; i < bar.getChildCount(); i++) {
+            View child = bar.getChildAt(i);
+            if (child instanceof TextView) {
+                TextView tv = (TextView) child;
+                if (!large) {
+                    tv.setText("");
+                    int pad = Math.round(10 * density);
+                    tv.setPaddingRelative(pad, 0, pad, 0);
+                    tv.setCompoundDrawablePadding(0);
+                    ViewGroup.LayoutParams lp = tv.getLayoutParams();
+                    lp.width = Math.round(42 * density);
+                    tv.setLayoutParams(lp);
+                } else {
+                    int padStart = Math.round(16 * density);
+                    int padEnd = Math.round(20 * density);
+                    tv.setPaddingRelative(padStart, 0, padEnd, 0);
+                    tv.setCompoundDrawablePadding(Math.round(9 * density));
+                    ViewGroup.LayoutParams lp = tv.getLayoutParams();
+                    lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    tv.setLayoutParams(lp);
+                }
+            }
+        }
+    }
+
+    private void applyCustomWallpaper(String wp) {
+        if (customWallpaper == null) return;
+        if (customWallpaperBitmap != null) {
+            customWallpaperBitmap.recycle();
+            customWallpaperBitmap = null;
+        }
+        if (wp == null || "none".equalsIgnoreCase(wp)) {
+            customWallpaper.setImageDrawable(null);
+            customWallpaper.setVisibility(View.GONE);
+            return;
+        }
+        File file = new File("/sdcard/Wallpapers", wp);
+        if (!file.exists()) {
+            file = new File(wp);
+        }
+        if (file.exists()) {
+            try {
+                android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+
+                int screenW = getResources().getDisplayMetrics().widthPixels;
+                int screenH = getResources().getDisplayMetrics().heightPixels;
+                int sampleSize = 1;
+                while ((opts.outWidth / (sampleSize * 2) >= screenW)
+                        && (opts.outHeight / (sampleSize * 2) >= screenH)) {
+                    sampleSize *= 2;
+                }
+                opts.inJustDecodeBounds = false;
+                opts.inSampleSize = sampleSize;
+                opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                customWallpaperBitmap = android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+                customWallpaper.setImageBitmap(customWallpaperBitmap);
+                customWallpaper.setVisibility(View.VISIBLE);
+            } catch (Throwable ignored) {
+                customWallpaper.setVisibility(View.GONE);
+            }
+        } else {
+            customWallpaper.setVisibility(View.GONE);
+        }
+    }
+
+    private void applyCustomizations() {
+        SharedPreferences prefs = getSharedPreferences("customize_prefs", MODE_PRIVATE);
+
+        // 1. App name position
+        String namePos = prefs.getString("name_position", "above");
+        if ("below".equals(namePos)) {
+            if (hero != null) hero.setVisibility(View.GONE);
+            if (adapter != null) adapter.setRestNameAlpha(0.75f);
+        } else {
+            if (hero != null) hero.setVisibility(View.VISIBLE);
+            if (adapter != null) adapter.setRestNameAlpha(0f);
+        }
+
+        // 2. Top-button size
+        String btnSize = prefs.getString("top_button_size", "small");
+        applyTopButtonSize("large".equals(btnSize));
+
+        // 3. Dock opacity & tint
+        int opacity = 75;
+        try {
+            opacity = Integer.parseInt(prefs.getString("dock_opacity", "75"));
+        } catch (NumberFormatException ignored) {}
+        int glassTint = 0xFFFFFF;
+        try {
+            glassTint = Integer.parseInt(prefs.getString("glass_tint", "16777215"));
+        } catch (NumberFormatException ignored) {}
+
+        if (dockDecoration != null) {
+            dockDecoration.setOpacity(opacity);
+            dockDecoration.setTint(glassTint);
+            grid.invalidateItemDecorations();
+        }
+
+        // 4. Highlight style
+        String highlightStyle = prefs.getString("highlight_style", "glass");
+        if (glass != null) {
+            glass.setStyle(highlightStyle);
+            glass.setAccent(glassTint == 16777215 ? 0 : (0xFF000000 | glassTint));
+        }
+
+        // 5. Clock format
+        String clockFmt = prefs.getString("clock_format", "12h");
+        TextClock clock = findViewById(R.id.clock);
+        TextClock ampm = findViewById(R.id.ampm);
+        if (clock != null && ampm != null) {
+            if ("24h".equals(clockFmt)) {
+                clock.setFormat12Hour("HH:mm");
+                clock.setFormat24Hour("HH:mm");
+                ampm.setVisibility(View.GONE);
+            } else {
+                clock.setFormat12Hour("h:mm");
+                clock.setFormat24Hour("h:mm");
+                ampm.setVisibility(View.VISIBLE);
+            }
+        }
+
+        // 6. Greeting
+        boolean showGreeting = !"false".equals(prefs.getString("greeting", "true"));
+        View greeting = findViewById(R.id.greeting);
+        if (greeting != null) {
+            greeting.setVisibility(showGreeting ? View.VISIBLE : View.GONE);
+        }
+
+        // 7. Wallpaper
+        String wp = prefs.getString("wallpaper", "none");
+        applyCustomWallpaper(wp);
+    }
+
+    private void startArrangeApps() {
+        arrangingApps = true;
+        pickedUpIndex = -1;
+        if (glass != null) glass.setAccent(0xFF00E5FF);
+        focusTile(0);
+        Toast.makeText(this, "Arrange apps: Press OK to pick up / drop. Left / Right to move.", Toast.LENGTH_LONG).show();
+    }
+
+    private void endArrangeApps() {
+        arrangingApps = false;
+        pickedUpIndex = -1;
+        applyCustomizations();
+        Toast.makeText(this, "Arranging finished", Toast.LENGTH_SHORT).show();
+    }
+
+    private void saveCustomOrder() {
+        List<String> keys = new ArrayList<>();
+        for (AppAdapter.Entry e : adapter.getAllItems()) {
+            if (e.component != null) keys.add(e.component.flattenToShortString());
+        }
+        Order order = new Order(Order.dockKey(dockApps), keys);
+        Order.save(Order.file(this), order);
+    }
+
+    private boolean dispatchArrangeApps(KeyEvent event) {
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        int code = event.getKeyCode();
+        boolean ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        boolean back = code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE;
+
+        if (back) {
+            if (!down) endArrangeApps();
+            return true;
+        }
+
+        if (ok && down) {
+            int pos = focusedTilePosition();
+            if (pos >= 0) {
+                int flatPos = adapter.getCurrentLayer() * COLUMNS + pos;
+                if (pickedUpIndex < 0) {
+                    if (flatPos < adapter.getAllItems().size() - 1 && adapter.getAllItems().get(flatPos).kind != AppAdapter.Entry.CUSTOMIZE) {
+                        pickedUpIndex = flatPos;
+                        if (glass != null) glass.setAccent(0xFFFFD60A);
+                        Toast.makeText(this, "Picked up " + adapter.getAllItems().get(flatPos).label + ". Move with Left/Right, OK to drop.", Toast.LENGTH_SHORT).show();
+                    }
+                } else {
+                    pickedUpIndex = -1;
+                    if (glass != null) glass.setAccent(0xFF00E5FF);
+                    saveCustomOrder();
+                    Toast.makeText(this, "App dropped. Order saved.", Toast.LENGTH_SHORT).show();
+                }
+            }
+            return true;
+        }
+
+        if (pickedUpIndex >= 0 && down) {
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                int from = pickedUpIndex;
+                int to = from + 1;
+                if (to < adapter.getAllItems().size() - 1 && adapter.getAllItems().get(to).kind != AppAdapter.Entry.CUSTOMIZE) {
+                    AppAdapter.Entry item = adapter.getAllItems().remove(from);
+                    adapter.getAllItems().add(to, item);
+                    pickedUpIndex = to;
+                    int targetLayer = to / COLUMNS;
+                    if (targetLayer != adapter.getCurrentLayer()) {
+                        adapter.setLayer(targetLayer);
+                        updateDockDots();
+                    } else {
+                        adapter.updateCurrentLayer();
+                        adapter.notifyDataSetChanged();
+                    }
+                    focusTile(to % COLUMNS);
+                    grid.playSoundEffect(SoundEffectConstants.NAVIGATION_RIGHT);
+                }
+                return true;
+            } else if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                int from = pickedUpIndex;
+                int minAllowed = adapter.isHdmiActive() ? 1 : 0;
+                int to = from - 1;
+                if (to >= minAllowed) {
+                    AppAdapter.Entry item = adapter.getAllItems().remove(from);
+                    adapter.getAllItems().add(to, item);
+                    pickedUpIndex = to;
+                    int targetLayer = to / COLUMNS;
+                    if (targetLayer != adapter.getCurrentLayer()) {
+                        adapter.setLayer(targetLayer);
+                        updateDockDots();
+                    } else {
+                        adapter.updateCurrentLayer();
+                        adapter.notifyDataSetChanged();
+                    }
+                    focusTile(to % COLUMNS);
+                    grid.playSoundEffect(SoundEffectConstants.NAVIGATION_LEFT);
+                }
+                return true;
+            }
+        }
+
+        return super.dispatchKeyEvent(event);
     }
 
     /**

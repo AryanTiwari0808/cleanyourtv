@@ -21,6 +21,18 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
     private final Paint topSpecular = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint topLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    private int opacity = 75;
+    private int tintColor = 0x242B3C;
+
+    void setOpacity(int opacity) {
+        this.opacity = opacity;
+        shaderTop = Float.NaN;
+    }
+
+    void setTint(int tint) {
+        this.tintColor = tint & 0xFFFFFF;
+        shaderTop = Float.NaN;
+    }
 
     /** Extra band below the tiles for their names (always_show_names), in px. */
     private final float namesRoom;
@@ -57,6 +69,7 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         this.lightGlass = lightGlass;
         this.evenPadding = evenPadding;
         this.bandVisible = bandVisible;
+        this.opacity = opacity;
         band.setColor(translucent ? 0x8C121014 : (Math.round(opacity * 2.55f) << 24) | 0x141416);
         edge.setStyle(Paint.Style.STROKE);
         edge.setStrokeWidth(density);
@@ -152,7 +165,11 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         }
         rect.bottom += namesRoom;
         if (rect.top != shaderTop || rect.bottom != shaderBottom) {
-            band.setShader(new LinearGradient(0, rect.top, 0, rect.bottom, 0x4D242B3C, 0x2E121620,
+            int topAlpha = Math.round(opacity * 2.55f * 0.5f);
+            int bottomAlpha = Math.round(opacity * 2.55f * 0.25f);
+            int baseTop = (topAlpha << 24) | tintColor;
+            int baseBottom = (bottomAlpha << 24) | tintColor;
+            band.setShader(new LinearGradient(0, rect.top, 0, rect.bottom, baseTop, baseBottom,
                     Shader.TileMode.CLAMP));
             topSpecular.setShader(new LinearGradient(0, rect.top, 0, rect.top + 28 * density,
                     0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
