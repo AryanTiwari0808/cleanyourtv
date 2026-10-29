@@ -3841,15 +3841,24 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
         // 1. App name position
         String namePos = prefs.getString("name_position", "above");
-        boolean nameBelow = "below".equals(namePos);
+        if ("below".equals(namePos)) {
+            namePos = "below_selected";
+        }
+        int nameMode = AppAdapter.NAME_MODE_ABOVE;
+        if ("below_all".equals(namePos)) {
+            nameMode = AppAdapter.NAME_MODE_BELOW_ALL;
+        } else if ("below_selected".equals(namePos)) {
+            nameMode = AppAdapter.NAME_MODE_BELOW_SELECTED;
+        }
+        boolean isBelow = (nameMode != AppAdapter.NAME_MODE_ABOVE);
         if (hero != null) {
-            hero.setVisibility(nameBelow ? View.GONE : View.VISIBLE);
+            hero.setVisibility(isBelow ? View.GONE : View.VISIBLE);
         }
         if (adapter != null) {
-            adapter.setNameBelowMode(nameBelow);
+            adapter.setNameMode(nameMode);
         }
         if (dockDecoration != null) {
-            dockDecoration.setShowNamesBelow(nameBelow);
+            dockDecoration.setShowNamesBelow(isBelow);
             grid.invalidateItemDecorations();
         }
 

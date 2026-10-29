@@ -14,6 +14,7 @@ import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -189,11 +190,14 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final boolean singleRow;
     /** config always_show_names: the alpha of an unfocused tile's name (0 hides it). */
     private float restNameAlpha;
-    private boolean nameBelowMode;
+    public static final int NAME_MODE_ABOVE = 0;
+    public static final int NAME_MODE_BELOW_SELECTED = 1;
+    public static final int NAME_MODE_BELOW_ALL = 2;
+    private int nameMode = NAME_MODE_ABOVE;
 
-    void setNameBelowMode(boolean nameBelow) {
-        if (this.nameBelowMode != nameBelow) {
-            this.nameBelowMode = nameBelow;
+    void setNameMode(int mode) {
+        if (this.nameMode != mode) {
+            this.nameMode = mode;
             notifyDataSetChanged();
         }
     }
@@ -580,20 +584,30 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         // In a single row every tile is the dock's kind: the big title above names it.
         boolean dockKind = dockRow && (singleRow || position < dockSize);
         h.inDock = dockKind;
-        h.nameBelowMode = nameBelowMode;
+        h.nameMode = nameMode;
         boolean focused = h.card.isFocused();   // a rebind after reload() can hit the focused tile
         if (dockKind) {
-            if (nameBelowMode) {
+            if (nameMode == NAME_MODE_BELOW_ALL) {
+                h.name.setVisibility(View.VISIBLE);
+                h.name.setAlpha(focused ? 1f : 0.55f);
+                h.name.setTypeface(focused ? h.boldTypeface : h.baseTypeface);
+                h.name.setTranslationY(focused ? 2f * ctx.getResources().getDisplayMetrics().density : 0f);
+            } else if (nameMode == NAME_MODE_BELOW_SELECTED) {
                 h.name.setVisibility(focused ? View.VISIBLE : View.INVISIBLE);
                 h.name.setAlpha(focused ? 1f : 0f);
+                h.name.setTypeface(h.baseTypeface);
                 h.name.setTranslationY(focused ? 2f * ctx.getResources().getDisplayMetrics().density : 0f);
             } else {
                 h.name.setVisibility(View.INVISIBLE);
                 h.name.setAlpha(0f);
+                h.name.setTypeface(h.baseTypeface);
+                h.name.setTranslationY(0f);
             }
         } else {
             h.name.setVisibility(dockKind && restNameAlpha == 0f ? View.INVISIBLE : View.VISIBLE);
             h.name.setAlpha(focused ? 1f : restNameAlpha);
+            h.name.setTypeface(h.baseTypeface);
+            h.name.setTranslationY(0f);
         }
         h.card.setScaleX(focused && animations ? focusScale() : 1f);
         h.card.setScaleY(focused && animations ? focusScale() : 1f);
@@ -1026,7 +1040,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         final boolean overshoot;
         /** A dock tile: it grows in place without advanced_effects' lift, which reads as off-centre in the band (#2135). */
         boolean inDock;
-        boolean nameBelowMode;
+        final Typeface baseTypeface;
+        final Typeface boldTypeface;
+        int nameMode;
 
         Holder(View v, TileListener listener, boolean animations, boolean advancedEffects,
                boolean reducedMotion, float restNameAlpha, boolean overshoot) {
@@ -1037,6 +1053,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             icon = v.findViewById(R.id.icon);
             label = v.findViewById(R.id.label);
             name = v.findViewById(R.id.name);
+            baseTypeface = name.getTypeface();
+            boldTypeface = Typeface.create(baseTypeface, Typeface.BOLD);
             this.animations = animations;
             this.advancedEffects = advancedEffects;
             this.reducedMotion = reducedMotion;
@@ -1075,16 +1093,25 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     banner.setScaleX(1f);
                     banner.setScaleY(1f);
                     if (inDock) {
-                        if (!nameBelowMode) {
-                            name.setVisibility(View.INVISIBLE);
-                            name.setAlpha(0f);
-                        } else {
+                        if (nameMode == NAME_MODE_BELOW_ALL) {
+                            name.setVisibility(View.VISIBLE);
+                            name.setAlpha(focused ? 1f : 0.55f);
+                            name.setTypeface(focused ? boldTypeface : baseTypeface);
+                            name.setTranslationY(focused ? 2f * density : 0f);
+                        } else if (nameMode == NAME_MODE_BELOW_SELECTED) {
                             name.setVisibility(focused ? View.VISIBLE : View.INVISIBLE);
                             name.setAlpha(focused ? 1f : 0f);
+                            name.setTypeface(baseTypeface);
                             name.setTranslationY(focused ? 2f * density : 0f);
+                        } else {
+                            name.setVisibility(View.INVISIBLE);
+                            name.setAlpha(0f);
+                            name.setTypeface(baseTypeface);
+                            name.setTranslationY(0f);
                         }
                     } else {
                         name.setAlpha(focused ? 1f : restNameAlpha);
+                        name.setTypeface(baseTypeface);
                         name.setTranslationY(0f);
                     }
                 } else if (reducedMotion) {
@@ -1097,16 +1124,25 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                             .setInterpolator(new DecelerateInterpolator())
                             .start();
                     if (inDock) {
-                        if (!nameBelowMode) {
-                            name.setVisibility(View.INVISIBLE);
-                            name.setAlpha(0f);
-                        } else {
+                        if (nameMode == NAME_MODE_BELOW_ALL) {
+                            name.setVisibility(View.VISIBLE);
+                            name.setAlpha(focused ? 1f : 0.55f);
+                            name.setTypeface(focused ? boldTypeface : baseTypeface);
+                            name.setTranslationY(focused ? 2f * density : 0f);
+                        } else if (nameMode == NAME_MODE_BELOW_SELECTED) {
                             name.setVisibility(focused ? View.VISIBLE : View.INVISIBLE);
                             name.setAlpha(focused ? 1f : 0f);
+                            name.setTypeface(baseTypeface);
                             name.setTranslationY(focused ? 2f * density : 0f);
+                        } else {
+                            name.setVisibility(View.INVISIBLE);
+                            name.setAlpha(0f);
+                            name.setTypeface(baseTypeface);
+                            name.setTranslationY(0f);
                         }
                     } else {
                         name.setAlpha(focused ? 1f : restNameAlpha);
+                        name.setTypeface(baseTypeface);
                         if (focused) name.setTranslationY(density * 4f);
                     }
                 } else {
@@ -1122,10 +1158,14 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                                 .setDuration(280).start();
                     }
                     if (inDock) {
-                        if (!nameBelowMode) {
-                            name.setVisibility(View.INVISIBLE);
-                            name.setAlpha(0f);
-                        } else {
+                        if (nameMode == NAME_MODE_BELOW_ALL) {
+                            name.setVisibility(View.VISIBLE);
+                            name.setTypeface(focused ? boldTypeface : baseTypeface);
+                            name.animate().alpha(focused ? 1f : 0.55f)
+                                    .translationY(focused ? 2f * density : 0f)
+                                    .setDuration(focused ? 160 : 120).start();
+                        } else if (nameMode == NAME_MODE_BELOW_SELECTED) {
+                            name.setTypeface(baseTypeface);
                             if (focused) {
                                 name.setVisibility(View.VISIBLE);
                                 name.setTranslationY(2f * density);
@@ -1133,8 +1173,14 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                             } else {
                                 name.animate().alpha(0f).setDuration(120).withEndAction(() -> name.setVisibility(View.INVISIBLE)).start();
                             }
+                        } else {
+                            name.setVisibility(View.INVISIBLE);
+                            name.setAlpha(0f);
+                            name.setTypeface(baseTypeface);
+                            name.setTranslationY(0f);
                         }
                     } else {
+                        name.setTypeface(baseTypeface);
                         name.animate().alpha(focused ? 1f : restNameAlpha)
                                 .translationY(focused ? density * 4f : -density * 6f)
                                 .setDuration(220).start();

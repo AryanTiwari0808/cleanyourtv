@@ -88,8 +88,8 @@ public class CustomizeActivity extends Activity {
 
         // 1. App Name Position
         rows.add(new RowSpec("name_position", "App Name Position",
-                new String[]{"Above dock", "Below tile"},
-                new String[]{"above", "below"}));
+                new String[]{"Above dock", "Below selected tile only", "Below all tiles"},
+                new String[]{"above", "below_selected", "below_all"}));
 
         // 2. Top-Button Size
         rows.add(new RowSpec("top_button_size", "Top-Button Size",
@@ -165,6 +165,9 @@ public class CustomizeActivity extends Activity {
             // Load saved value
             if (!spec.isAction) {
                 String saved = prefs.getString(spec.key, spec.values[0]);
+                if ("name_position".equals(spec.key) && "below".equals(saved)) {
+                    saved = "below_selected";
+                }
                 spec.currentIndex = 0;
                 for (int j = 0; j < spec.values.length; j++) {
                     if (spec.values[j].equalsIgnoreCase(saved)) {
