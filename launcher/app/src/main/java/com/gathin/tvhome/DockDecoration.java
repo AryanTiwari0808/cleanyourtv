@@ -18,6 +18,8 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
     private final float density;
     private final Paint band = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint topSpecular = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint topLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
 
     /** Extra band below the tiles for their names (always_show_names), in px. */
@@ -58,7 +60,9 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         band.setColor(translucent ? 0x8C121014 : (Math.round(opacity * 2.55f) << 24) | 0x141416);
         edge.setStyle(Paint.Style.STROKE);
         edge.setStrokeWidth(density);
-        edge.setColor(lightGlass ? 0x38FFFFFF : translucent ? 0x26FFFFFF : 0x1FFFFFFF);
+        edge.setColor(0x40FFFFFF);
+        topLine.setStyle(Paint.Style.STROKE);
+        topLine.setStrokeWidth(1.2f * density);
     }
 
     /** Concentric corners: the band's radius is the tiles' radius plus the band's padding around them. */
@@ -118,6 +122,14 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         // outwards and still keeps about the band's top margin from its rounded end.
         float sidePad = 22 * density;
         float side = Math.max(0f, Math.min(sidePad, Math.min(rect.left, parent.getWidth() - rect.right) - density));
+        if (!singleRow && dockSize > 0 && cardWidth > 0) {
+            int innerW = parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight();
+            int cellWidth = innerW / dockSize;
+            float firstCardLeft = parent.getPaddingLeft() + (cellWidth - cardWidth) / 2f;
+            float lastCardRight = parent.getPaddingLeft() + (dockSize - 1) * cellWidth + (cellWidth + cardWidth) / 2f;
+            rect.left = firstCardLeft;
+            rect.right = lastCardRight;
+        }
         float radius = AppAdapter.cornerRadius(cardWidth, density);
         if (evenPadding) {
             // The same padding on all four sides, so the band's corners are concentric with the tiles' everywhere.
@@ -139,14 +151,30 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
             rect.right = Math.min(rect.right, parent.getWidth() - density);
         }
         rect.bottom += namesRoom;
-        if (lightGlass && (rect.top != shaderTop || rect.bottom != shaderBottom)) {
-            // The pills' glass (pill_bg: white, 18% fading to 8%), a little fainter over this much larger area.
-            band.setShader(new LinearGradient(0, rect.top, 0, rect.bottom, 0x24FFFFFF, 0x0DFFFFFF,
+        if (rect.top != shaderTop || rect.bottom != shaderBottom) {
+            band.setShader(new LinearGradient(0, rect.top, 0, rect.bottom, 0x4D242B3C, 0x2E121620,
                     Shader.TileMode.CLAMP));
+            topSpecular.setShader(new LinearGradient(0, rect.top, 0, rect.top + 28 * density,
+                    0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            topLine.setShader(new LinearGradient(rect.left, 0, rect.right, 0,
+                    new int[]{0x10FFFFFF, 0xB3FFFFFF, 0x10FFFFFF}, null, Shader.TileMode.CLAMP));
             shaderTop = rect.top;
             shaderBottom = rect.bottom;
         }
         c.drawRoundRect(rect, radius, radius, band);
+
+        // Bright sheen along top
+        c.save();
+        c.clipRect(rect.left, rect.top, rect.right, rect.top + 28 * density);
+        c.drawRoundRect(rect, radius, radius, topSpecular);
+        c.restore();
+
+        // Thin bright line along top
+        if (rect.width() > radius * 2) {
+            c.drawLine(rect.left + radius * 0.5f, rect.top + 0.6f * density,
+                    rect.right - radius * 0.5f, rect.top + 0.6f * density, topLine);
+        }
+
         c.drawRoundRect(rect, radius, radius, edge);
     }
 }

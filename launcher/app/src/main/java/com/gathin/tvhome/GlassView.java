@@ -19,6 +19,7 @@ public class GlassView extends View {
     private final Paint specular = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint topLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final float density;
     private float radius;
@@ -37,6 +38,8 @@ public class GlassView extends View {
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(1.5f * density);
         rim.setColor(0xCCFFFFFF);
+        topLine.setStyle(Paint.Style.STROKE);
+        topLine.setStrokeWidth(1.2f * density);
         glow.setStyle(Paint.Style.STROKE);
         // Cache the slab as a texture. The spring only changes translation, so the GPU can
         // move it without replaying clipPath and the glow on every frame. That path is
@@ -79,6 +82,8 @@ public class GlassView extends View {
         super.onSizeChanged(w, h, oldw, oldh);
         fill.setShader(new LinearGradient(0, 0, 0, h, 0x3DFFFFFF, 0x12FFFFFF, Shader.TileMode.CLAMP));
         specular.setShader(new LinearGradient(0, 0, 0, h * 0.45f, 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        topLine.setShader(new LinearGradient(0, 0, w, 0,
+                new int[]{0x20FFFFFF, 0xEEFFFFFF, 0x20FFFFFF}, null, Shader.TileMode.CLAMP));
     }
 
     @Override
@@ -114,6 +119,11 @@ public class GlassView extends View {
         canvas.clipRect(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.45f);
         canvas.drawRoundRect(rect, radius, radius, specular);
         canvas.restore();
+
+        if (rect.width() > radius * 2) {
+            canvas.drawLine(rect.left + radius * 0.5f, rect.top + 0.6f * density,
+                    rect.right - radius * 0.5f, rect.top + 0.6f * density, topLine);
+        }
 
         canvas.drawRoundRect(rect, radius, radius, rim);
     }
