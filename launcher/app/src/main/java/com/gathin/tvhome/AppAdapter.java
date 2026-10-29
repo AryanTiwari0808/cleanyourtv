@@ -63,10 +63,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         void onLibraryUp();
         /** A tile whose launch_actions entry is "input:<id>": switch to that TV input instead of opening an app. */
         void onOpenInput(String inputId);
+        void onCustomizeRequested();
     }
 
     static final class Entry {
-        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3, HDMI = 4;
+        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3, HDMI = 4, CUSTOMIZE = 5;
 
         final int kind;
         final String label;
@@ -220,7 +221,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final boolean uniformTiles;
     /** Packages drawn from their icon and name even when they have a banner (config.xml icon_tiles). */
     private final Set<String> iconTiles;
+    private final List<Entry> allItems = new ArrayList<>();
     private final List<Entry> items = new ArrayList<>();
+    private int currentLayer = 0;
+    private int layerCount = 1;
     private boolean hdmiActive;
     private String activeHdmiInputId;
     private String fallbackHdmiInputId;
@@ -235,26 +239,61 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         return hdmiActive;
     }
 
+    public int getLayerCount() {
+        return layerCount;
+    }
+
+    public int getCurrentLayer() {
+        return currentLayer;
+    }
+
+    public boolean setLayer(int layer) {
+        if (layer < 0 || layer >= layerCount || layer == currentLayer) return false;
+        currentLayer = layer;
+        updateCurrentLayer();
+        notifyDataSetChanged();
+        return true;
+    }
+
+    public List<Entry> getAllItems() {
+        return allItems;
+    }
+
+    void updateCurrentLayer() {
+        items.clear();
+        int start = currentLayer * dockSize;
+        int end = Math.min(start + dockSize, allItems.size());
+        for (int i = start; i < end; i++) {
+            items.add(allItems.get(i));
+        }
+    }
+
     void setHdmiActive(boolean active, String activeInputId) {
         this.activeHdmiInputId = activeInputId;
         if (this.hdmiActive == active) return;
         this.hdmiActive = active;
         int currentIndex = -1;
         Entry hdmiEntry = null;
-        for (int i = 0; i < items.size(); i++) {
-            if (items.get(i).kind == Entry.HDMI) {
+        for (int i = 0; i < allItems.size(); i++) {
+            if (allItems.get(i).kind == Entry.HDMI) {
                 currentIndex = i;
-                hdmiEntry = items.get(i);
+                hdmiEntry = allItems.get(i);
                 break;
             }
         }
-        if (currentIndex == -1 || hdmiEntry == null) return;
-        int targetIndex = active ? 0 : items.size() - 1;
-        if (currentIndex != targetIndex) {
-            items.remove(currentIndex);
-            items.add(targetIndex, hdmiEntry);
-            notifyItemMoved(currentIndex, targetIndex);
-            notifyItemRangeChanged(0, items.size());
+        if (currentIndex != -1 && hdmiEntry != null) {
+            allItems.remove(currentIndex);
+            if (active) {
+                allItems.add(0, hdmiEntry);
+            } else {
+                int targetIndex = Math.max(0, allItems.size() - 1);
+                allItems.add(targetIndex, hdmiEntry);
+            }
+            layerCount = (int) Math.ceil((double) allItems.size() / dockSize);
+            if (layerCount < 1) layerCount = 1;
+            if (currentLayer >= layerCount) currentLayer = layerCount - 1;
+            updateCurrentLayer();
+            notifyDataSetChanged();
         }
     }
 
@@ -371,6 +410,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         } else {
             fresh.add(hdmiEntry);
         }
+        Drawable customizeBanner = ctx.getDrawable(R.drawable.banner_customize);
+        Entry customizeEntry = new Entry(Entry.CUSTOMIZE, ctx.getString(R.string.customize),
+                new ComponentName(ctx.getPackageName(), "com.gathin.tvhome.Customize"),
+                customizeBanner, null, null, 0xFF7C4DFF);
+        fresh.add(customizeEntry);
         // Retain the optional Default-home tile until dependent tile-ordering work is merged.
         if (showHomeSettings
                 && pm.resolveActivity(new Intent(Settings.ACTION_HOME_SETTINGS), 0) != null) {
@@ -380,13 +424,13 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
         docked = 0;
         while (docked < fresh.size() && isDocked(fresh.get(docked))) docked++;
-        emptySlots = dockRow && !reordering ? DockSlots.empty(docked, dockSize, fresh.size(), fillDock) : 0;
-        for (int i = 0; i < emptySlots; i++) {
-            fresh.add(docked + i, new Entry(Entry.EMPTY, "", new ComponentName(ctx, "empty-dock-slot-" + i),
-                    null, null, null, 0));
-        }
-        items.clear();
-        items.addAll(fresh);
+        emptySlots = 0;
+        allItems.clear();
+        allItems.addAll(fresh);
+        layerCount = (int) Math.ceil((double) allItems.size() / dockSize);
+        if (layerCount < 1) layerCount = 1;
+        if (currentLayer >= layerCount) currentLayer = layerCount - 1;
+        updateCurrentLayer();
         notifyDataSetChanged();
     }
 
@@ -554,7 +598,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
         h.card.setOnClickListener(v -> launch(e));
         h.card.setOnLongClickListener(v -> {
-            if (e.kind == Entry.HDMI) return true;
+            if (e.kind == Entry.HDMI || e.kind == Entry.CUSTOMIZE) return true;
             if (tileMenu) {
                 int pos = h.getBindingAdapterPosition();
                 if (pos != RecyclerView.NO_POSITION) listener.onTileLongPress(pos, v);
@@ -575,6 +619,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         if (e.kind == Entry.HDMI) {
             String targetId = activeHdmiInputId != null ? activeHdmiInputId : fallbackHdmiInputId;
             if (targetId != null) listener.onOpenInput(targetId);
+            return;
+        }
+        if (e.kind == Entry.CUSTOMIZE) {
+            listener.onCustomizeRequested();
             return;
         }
         if (e.kind == Entry.HOME_SETTINGS) {
@@ -632,6 +680,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         if (isLibraryAt(position)) return Long.MIN_VALUE;
         Entry e = items.get(position);
         if (e.kind == Entry.HDMI) return Long.MAX_VALUE - 1;
+        if (e.kind == Entry.CUSTOMIZE) return Long.MAX_VALUE - 2;
         return e.component.flattenToShortString().hashCode();
     }
 
@@ -705,7 +754,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     /** Dock slots that hold an app: the whole dock unless some slots are empty. */
     int dockFilled() {
-        return emptySlots > 0 ? docked : dockSize;
+        return items.size();
     }
 
     /** A position focus can land on: an empty dock slot gives the last dock app. */

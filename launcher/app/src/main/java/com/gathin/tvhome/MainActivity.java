@@ -148,6 +148,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private View hero;
     private TextView heroMeta;
     private LinearLayout heroDots;
+    private LinearLayout dockDots;
+    private boolean layerSwitching;
     /** Cinematic top shelf (config.xml, cinematic_home): the focused dock app's artwork behind a larger shelf. */
     private boolean cinematic;
     /** config.xml ambient_glow, overridable by a theme. Off: the glow view is gone and no fade or colour animator
@@ -506,6 +508,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         hero.forceHasOverlappingRendering(false);
         heroMeta = findViewById(R.id.heroMeta);
         heroDots = findViewById(R.id.heroDots);
+        dockDots = findViewById(R.id.dockDots);
         heroArt = findViewById(R.id.heroArt);
         cinematic = cfg.cinematicHome;
         glowStyle = cfg.glowStyle;
@@ -665,6 +668,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         Order savedOrder = Order.load(Order.file(this));
         adapter.setSavedOrder(Order.ranks(savedOrder, dockApps), Order.docked(savedOrder, dockApps));
         grid.setAdapter(adapter);
+        updateDockDots();
 
         // tvOS layout: push the dock row towards the bottom of the screen, leaving room for
         // rows_below_dock grid rows under it; the rest of the grid stays below until you press Down.
@@ -1198,6 +1202,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         cards = moduleCards ? CardFeature.run(() -> Cards.discover(this, hiddenApps,
                 () -> Cards.load(Cards.storeFile(this)), leanback), none) : none;
         adapter.reload(cards.isEmpty() ? none : CardFeature.run(() -> Cards.shown(cards), none), leanback);
+        updateDockDots();
         lastFocusedKey = returnKey;
         lastFocused = returnSlot;
         packageSequence = currentPackageSequence(packageSequence);
@@ -2363,7 +2368,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     rtlAppGrid, keyCode == KeyEvent.KEYCODE_DPAD_LEFT);
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            if (position < COLUMNS) {
+            if (adapter.getCurrentLayer() > 0) {
+                switchLayer(adapter.getCurrentLayer() - 1, position, false);
+                grid.playSoundEffect(SoundEffectConstants.NAVIGATION_UP);
+                return true;
+            } else {
                 View next = FocusFinder.getInstance().findNextFocus((ViewGroup) grid.getRootView(), grid.findFocus(), View.FOCUS_UP);
                 if (next == null || next.getId() == R.id.grid || next.getId() == R.id.card) {
                     firstVisibleTopButton().requestFocus();
@@ -2373,20 +2382,81 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 grid.playSoundEffect(SoundEffectConstants.NAVIGATION_UP);
                 return true;
             }
-            target = position - COLUMNS;
-        } else {
-            int lastRowStart = ((count - 1) / COLUMNS) * COLUMNS;
-            if (position >= lastRowStart) {
-                if (adapter.isLibraryAt(count)) focusLibrary();
+        } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            if (adapter.getCurrentLayer() < adapter.getLayerCount() - 1) {
+                switchLayer(adapter.getCurrentLayer() + 1, position, true);
+                grid.playSoundEffect(SoundEffectConstants.NAVIGATION_DOWN);
+                return true;
+            } else {
                 return true;
             }
-            target = Math.min(position + COLUMNS, count - 1);
         }
-        focusTile(target);
-        // The default focus search clicks for Left/Right; Up/Down are handled here, so click for them too.
-        grid.playSoundEffect(keyCode == KeyEvent.KEYCODE_DPAD_UP
-                ? SoundEffectConstants.NAVIGATION_UP : SoundEffectConstants.NAVIGATION_DOWN);
-        return true;
+        return false;
+    }
+
+    private void switchLayer(int targetLayer, int currentPosition, boolean down) {
+        if (layerSwitching || adapter == null) return;
+        layerSwitching = true;
+        hideGlass();
+
+        float distance = 16f * density;
+        float outY = down ? -distance : distance;
+        float inY = down ? distance : -distance;
+
+        if (reducedMotion || !animations) {
+            adapter.setLayer(targetLayer);
+            updateDockDots();
+            int targetPos = Math.min(currentPosition, adapter.getItemCount() - 1);
+            focusTile(targetPos);
+            layerSwitching = false;
+            return;
+        }
+
+        grid.animate()
+                .alpha(0f)
+                .translationY(outY)
+                .setDuration(80)
+                .withEndAction(() -> {
+                    adapter.setLayer(targetLayer);
+                    updateDockDots();
+                    grid.setTranslationY(inY);
+                    int targetPos = Math.min(currentPosition, adapter.getItemCount() - 1);
+                    grid.animate()
+                            .alpha(1f)
+                            .translationY(0f)
+                            .setDuration(80)
+                            .withEndAction(() -> {
+                                layerSwitching = false;
+                                focusTile(targetPos);
+                            })
+                            .start();
+                })
+                .start();
+    }
+
+    void updateDockDots() {
+        if (dockDots == null || adapter == null) return;
+        dockDots.removeAllViews();
+        int count = adapter.getLayerCount();
+        if (count <= 1) {
+            dockDots.setVisibility(View.GONE);
+            return;
+        }
+        dockDots.setVisibility(View.VISIBLE);
+        int current = adapter.getCurrentLayer();
+        int size = Math.round(6 * density);
+        int margin = Math.round(4 * density);
+        for (int i = 0; i < count; i++) {
+            View dot = new View(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.setMargins(margin, 0, margin, 0);
+            dot.setLayoutParams(lp);
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(i == current ? 0xFFFFFFFF : 0x40FFFFFF);
+            dot.setBackground(d);
+            dockDots.addView(dot);
+        }
     }
 
     @Override public void onLibraryFocused() {
@@ -3693,6 +3763,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     public void onOpenInput(String inputId) {
         openInput(inputId);
+    }
+
+    @Override
+    public void onCustomizeRequested() {
+        Toast.makeText(this, R.string.customize, Toast.LENGTH_SHORT).show();
     }
 
     /**
