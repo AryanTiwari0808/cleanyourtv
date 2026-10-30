@@ -2371,18 +2371,32 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
             return !forward && position == 0;
         }
-        // Horizontal: swallow the key at a row's ends so focus never wraps to the next row or
-        // escapes up into the top bar. Mid-row moves fall through to the default focus search.
+        // Horizontal: move between tiles within a layer, and switch layers at the left/right edges
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             boolean forward = rtlAppGrid ? keyCode == KeyEvent.KEYCODE_DPAD_LEFT : keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
-            if (forward && position == adapter.focusablePosition(count - 1) && adapter.isLibraryAt(count)) {
-                focusLibrary();
-                return true;
+            if (forward) {
+                if (position >= adapter.getItemCount() - 1) {
+                    if (adapter.getCurrentLayer() < adapter.getLayerCount() - 1) {
+                        switchLayerHorizontal(adapter.getCurrentLayer() + 1, 0, true);
+                        grid.playSoundEffect(SoundEffectConstants.NAVIGATION_RIGHT);
+                        return true;
+                    } else if (adapter.isLibraryAt(count)) {
+                        focusLibrary();
+                        return true;
+                    }
+                    return true;
+                }
+            } else {
+                if (position == 0) {
+                    if (adapter.getCurrentLayer() > 0) {
+                        switchLayerHorizontal(adapter.getCurrentLayer() - 1, COLUMNS - 1, false);
+                        grid.playSoundEffect(SoundEffectConstants.NAVIGATION_LEFT);
+                        return true;
+                    }
+                    return true;
+                }
             }
-            // In the dock, the last app is the row's end: the empty slots after it take no focus.
-            int rowCount = position < COLUMNS ? Math.min(count, adapter.dockFilled()) : count;
-            return GridNavigation.atHorizontalEdge(position, rowCount, COLUMNS,
-                    rtlAppGrid, keyCode == KeyEvent.KEYCODE_DPAD_LEFT);
+            return false;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
             if (adapter.getCurrentLayer() > 0) {
@@ -2421,6 +2435,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         float inY = down ? distance : -distance;
 
         if (reducedMotion || !animations) {
+            grid.setTranslationX(0f);
+            grid.setTranslationY(0f);
             adapter.setLayer(targetLayer);
             updateDockDots();
             int targetPos = Math.min(currentPosition, adapter.getItemCount() - 1);
@@ -2429,6 +2445,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return;
         }
 
+        grid.setTranslationX(0f);
         grid.animate()
                 .alpha(0f)
                 .translationY(outY)
@@ -2445,6 +2462,49 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                             .withEndAction(() -> {
                                 layerSwitching = false;
                                 focusTile(targetPos);
+                            })
+                            .start();
+                })
+                .start();
+    }
+
+    private void switchLayerHorizontal(int targetLayer, int targetPosition, boolean forward) {
+        if (layerSwitching || adapter == null) return;
+        layerSwitching = true;
+        hideGlass();
+
+        float distance = 24f * density;
+        float outX = forward ? -distance : distance;
+        float inX = forward ? distance : -distance;
+
+        if (reducedMotion || !animations) {
+            grid.setTranslationX(0f);
+            grid.setTranslationY(0f);
+            adapter.setLayer(targetLayer);
+            updateDockDots();
+            int pos = Math.min(targetPosition, adapter.getItemCount() - 1);
+            focusTile(pos);
+            layerSwitching = false;
+            return;
+        }
+
+        grid.setTranslationY(0f);
+        grid.animate()
+                .alpha(0f)
+                .translationX(outX)
+                .setDuration(80)
+                .withEndAction(() -> {
+                    adapter.setLayer(targetLayer);
+                    updateDockDots();
+                    grid.setTranslationX(inX);
+                    int pos = Math.min(targetPosition, adapter.getItemCount() - 1);
+                    grid.animate()
+                            .alpha(1f)
+                            .translationX(0f)
+                            .setDuration(80)
+                            .withEndAction(() -> {
+                                layerSwitching = false;
+                                focusTile(pos);
                             })
                             .start();
                 })
