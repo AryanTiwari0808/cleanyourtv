@@ -1,10 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/customizeRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#EB0A0D14">
 
+    <!-- Full-screen live wallpaper preview behind everything -->
+    <ImageView
+        android:id="@+id/wallpaperPreview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+
+    <!-- Rows Menu ScrollView -->
     <ScrollView
+        android:id="@+id/rowsScrollView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fillViewport="true">
@@ -30,7 +42,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Use Left / Right on any row to change its setting. Press Back to return."
+                android:text="Use Left / Right to change settings. Press OK on Wallpaper to preview. Back to return."
                 android:textColor="#80FFFFFF"
                 android:textSize="13sp"
                 android:fontFamily="@string/font_regular" />
@@ -44,5 +56,79 @@
 
         </LinearLayout>
     </ScrollView>
-</FrameLayout>
 
+    <!-- Wallpaper Picker Overlay -->
+    <FrameLayout
+        android:id="@+id/pickerOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <!-- Empty state text -->
+        <TextView
+            android:id="@+id/pickerEmpty"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:lineSpacingExtra="6dp"
+            android:textColor="#E0FFFFFF"
+            android:textSize="18sp"
+            android:visibility="gone" />
+
+        <!-- Bottom bar containing header and thumbnail row -->
+        <LinearLayout
+            android:id="@+id/pickerBottomBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="#E005080F"
+            android:orientation="vertical"
+            android:paddingStart="48dp"
+            android:paddingEnd="48dp"
+            android:paddingTop="16dp"
+            android:paddingBottom="24dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/pickerLabel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Wallpaper: None"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="18sp"
+                    android:fontFamily="@string/font_regular"
+                    android:singleLine="true" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="OK: Apply  •  Back: Cancel"
+                    android:textColor="#99FFFFFF"
+                    android:textSize="13sp"
+                    android:fontFamily="@string/font_regular" />
+            </LinearLayout>
+
+            <HorizontalScrollView
+                android:id="@+id/pickerScrollView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/pickerThumbnails"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical" />
+            </HorizontalScrollView>
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

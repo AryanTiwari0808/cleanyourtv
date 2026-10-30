@@ -1108,8 +1108,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == 2001) {
             applyCustomizations();
-            if (data != null && "arrange".equals(data.getStringExtra("action"))) {
-                startArrangeApps();
+            if (data != null) {
+                if ("arrange".equals(data.getStringExtra("action"))) {
+                    startArrangeApps();
+                } else if (data.getBooleanExtra("recreate", false)) {
+                    recreate();
+                }
             }
             return;
         }
@@ -1324,6 +1328,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (customWallpaperBitmap != null) {
+            customWallpaperBitmap.recycle();
+            customWallpaperBitmap = null;
+        }
         if (gameDay != null) gameDay.shutdown();
         unregisterReceiver(packageReceiver);
         wallpaperPlayer.close();
@@ -3865,11 +3873,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             customWallpaper.setVisibility(View.GONE);
             return;
         }
-        File file = new File("/sdcard/Wallpapers", wp);
-        if (!file.exists()) {
+        File dir = getExternalFilesDir(null);
+        File file = dir != null ? new File(new File(dir, "wallpapers"), wp) : null;
+        if (file == null || !file.exists()) {
+            file = dir != null ? new File(dir, wp) : null;
+        }
+        if (file == null || !file.exists()) {
+            file = new File("/sdcard/Wallpapers", wp);
+        }
+        if (file == null || !file.exists()) {
             file = new File(wp);
         }
-        if (file.exists()) {
+        if (file != null && file.exists()) {
             try {
                 android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
                 opts.inJustDecodeBounds = true;
@@ -3883,7 +3898,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     sampleSize *= 2;
                 }
                 opts.inJustDecodeBounds = false;
-                opts.inSampleSize = sampleSize;
+                opts.inSampleSize = Math.max(1, sampleSize);
                 opts.inPreferredConfig = Bitmap.Config.RGB_565;
                 customWallpaperBitmap = android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
                 customWallpaper.setImageBitmap(customWallpaperBitmap);

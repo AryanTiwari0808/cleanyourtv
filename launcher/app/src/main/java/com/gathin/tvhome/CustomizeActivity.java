@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -12,26 +14,38 @@ import android.view.KeyEvent;
 import android.view.SoundEffectConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Phase 3: Remote-friendly Customize screen.
  * Each row changes with Left/Right:
- * - App name position (Above dock / Below tile)
+ * - App name position (Above dock / Below selected tile only / Below all tiles)
  * - Top-button size (Small / Large)
  * - Dock background opacity (20%, 50%, 75%, 95%)
  * - Glass tint colour (Neutral, Teal, Blue, Purple, Gold)
  * - Highlight style (Glass Slab, Thin Rim, Halo Glow)
  * - Clock (12-hour, 24-hour)
  * - Greeting (On, Off)
- * - Wallpaper (None / Wallpapers in /sdcard/Wallpapers/)
- * - Theme Preset (Custom / Aurora / Cinematic / Dussehra / Glass / Ruska / Scenes / etc.)
+ * - Wallpaper (None / Wallpapers in getExternalFilesDir(null)/wallpapers/) - OK opens live preview picker
+ * - Theme Preset (Current / Aurora / Cinematic / Dussehra / Glass / Ruska / Scenes / etc.)
  * - Arrange Apps (Press OK to start arranging)
  */
 public class CustomizeActivity extends Activity {
@@ -43,6 +57,19 @@ public class CustomizeActivity extends Activity {
 
     private SharedPreferences prefs;
     private LinearLayout rowsContainer;
+    private ScrollView rowsScrollView;
+    private FrameLayout pickerOverlay;
+    private LinearLayout pickerBottomBar;
+    private TextView pickerLabel;
+    private TextView pickerEmpty;
+    private LinearLayout pickerThumbnails;
+    private ImageView wallpaperPreview;
+
+    private boolean isPickerOpen = false;
+    private boolean themeChanged = false;
+    private String initialWallpaper = "none";
+    private Bitmap currentPreviewBitmap = null;
+    private final List<Bitmap> thumbnailBitmaps = new ArrayList<>();
 
     static final class RowSpec {
         final String key;
@@ -78,6 +105,13 @@ public class CustomizeActivity extends Activity {
         setContentView(R.layout.activity_customize);
         prefs = getSharedPreferences("customize_prefs", MODE_PRIVATE);
         rowsContainer = findViewById(R.id.rowsContainer);
+        rowsScrollView = findViewById(R.id.rowsScrollView);
+        pickerOverlay = findViewById(R.id.pickerOverlay);
+        pickerBottomBar = findViewById(R.id.pickerBottomBar);
+        pickerLabel = findViewById(R.id.pickerLabel);
+        pickerEmpty = findViewById(R.id.pickerEmpty);
+        pickerThumbnails = findViewById(R.id.pickerThumbnails);
+        wallpaperPreview = findViewById(R.id.wallpaperPreview);
 
         buildRowSpecs();
         renderRows();
@@ -121,15 +155,18 @@ public class CustomizeActivity extends Activity {
                 new String[]{"On", "Off"},
                 new String[]{"true", "false"}));
 
-        // 8. Wallpaper (scan /sdcard/Wallpapers/)
+        // 8. Wallpaper (scan external wallpapers folder)
         List<String> wpLabels = new ArrayList<>();
         List<String> wpValues = new ArrayList<>();
         wpLabels.add("None (Pitch Black)");
         wpValues.add("none");
 
-        File wpDir = new File("/sdcard/Wallpapers");
+        File wpDir = new File(getExternalFilesDir(null), "wallpapers");
         if (wpDir.exists() && wpDir.isDirectory()) {
-            File[] files = wpDir.listFiles((dir, name) -> name.toLowerCase().endsWith(".jpg") || name.toLowerCase().endsWith(".png"));
+            File[] files = wpDir.listFiles((dir, name) -> {
+                String n = name.toLowerCase();
+                return n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp");
+            });
             if (files != null) {
                 Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
                 for (File f : files) {
@@ -138,14 +175,44 @@ public class CustomizeActivity extends Activity {
                 }
             }
         }
-        rows.add(new RowSpec("wallpaper", "Wallpaper",
+        File singleWp = new File(getExternalFilesDir(null), "wallpaper.jpg");
+        if (singleWp.exists() && singleWp.isFile()) {
+            wpLabels.add(1, "Theme wallpaper (wallpaper.jpg)");
+            wpValues.add(1, "wallpaper.jpg");
+        }
+        rows.add(new RowSpec("wallpaper", "Wallpaper (OK to preview)",
                 wpLabels.toArray(new String[0]),
                 wpValues.toArray(new String[0])));
 
         // 9. Theme Presets (from themes folder on TV)
+        List<String> themeLabels = new ArrayList<>();
+        List<String> themeValues = new ArrayList<>();
+        themeLabels.add("Current / Default");
+        themeValues.add("none");
+
+        File themesDir = new File(getExternalFilesDir(null), "themes");
+        if (themesDir.exists() && themesDir.isDirectory()) {
+            File[] tFiles = themesDir.listFiles(File::isDirectory);
+            if (tFiles != null) {
+                Arrays.sort(tFiles, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                for (File tf : tFiles) {
+                    themeLabels.add(tf.getName());
+                    themeValues.add(tf.getName());
+                }
+            }
+        }
+        if (themeValues.size() <= 1) {
+            String[] defaults = new String[]{"aurora", "cinematic", "default", "dussehra", "glass", "nature-calm", "retro", "ruska", "scenes", "six-columns", "sweden"};
+            for (String d : defaults) {
+                if (!themeValues.contains(d)) {
+                    themeLabels.add(d);
+                    themeValues.add(d);
+                }
+            }
+        }
         rows.add(new RowSpec("theme_preset", "Theme Preset",
-                new String[]{"Current / Custom", "aurora", "cinematic", "default", "dussehra", "glass", "nature-calm", "retro", "ruska", "scenes", "six-columns", "sweden"},
-                new String[]{"none", "aurora", "cinematic", "default", "dussehra", "glass", "nature-calm", "retro", "ruska", "scenes", "six-columns", "sweden"}));
+                themeLabels.toArray(new String[0]),
+                themeValues.toArray(new String[0])));
 
         // 10. Arrange Apps
         rows.add(new RowSpec("arrange_apps", "Arrange Apps"));
@@ -160,7 +227,6 @@ public class CustomizeActivity extends Activity {
 
         for (int i = 0; i < rows.size(); i++) {
             final RowSpec spec = rows.get(i);
-            final int rowIndex = i;
 
             // Load saved value
             if (!spec.isAction) {
@@ -236,11 +302,16 @@ public class CustomizeActivity extends Activity {
                     updateValueText(spec);
                     v.playSoundEffect(SoundEffectConstants.NAVIGATION_RIGHT);
                     return true;
-                } else if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) && spec.isAction) {
-                    // Start arrange apps mode in MainActivity
-                    setResult(RESULT_OK, new Intent().putExtra("action", "arrange"));
-                    finish();
-                    return true;
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                    if ("wallpaper".equals(spec.key)) {
+                        openWallpaperPicker();
+                        return true;
+                    } else if (spec.isAction) {
+                        // Start arrange apps mode in MainActivity
+                        setResult(RESULT_OK, new Intent().putExtra("action", "arrange").putExtra("recreate", themeChanged));
+                        finish();
+                        return true;
+                    }
                 }
                 return false;
             });
@@ -256,6 +327,8 @@ public class CustomizeActivity extends Activity {
     private void updateValueText(RowSpec spec) {
         if (spec.isAction) {
             spec.valueView.setText("OK to start \u25B6");
+        } else if ("wallpaper".equals(spec.key)) {
+            spec.valueView.setText("\u25C0  " + spec.displayNames[spec.currentIndex] + "  \u25B6  [OK: Preview]");
         } else {
             spec.valueView.setText("\u25C0  " + spec.displayNames[spec.currentIndex] + "  \u25B6");
         }
@@ -265,68 +338,416 @@ public class CustomizeActivity extends Activity {
         String val = spec.values[spec.currentIndex];
         prefs.edit().putString(spec.key, val).apply();
 
-        // If theme preset selected, apply corresponding wallpaper and glass tint
-        if ("theme_preset".equals(spec.key) && !"none".equals(val)) {
+        if ("theme_preset".equals(spec.key)) {
             applyPresetTheme(val);
+        } else if ("wallpaper".equals(spec.key)) {
+            getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
+                    .putString(Config.WALLPAPER_CHOICE_KEY, val).apply();
         }
     }
 
     private void applyPresetTheme(String theme) {
-        String wp = "none";
-        int tint = 16777215; // neutral
-        switch (theme) {
-            case "aurora":
-                wp = "aurora.jpg";
-                tint = 65535; // teal
-                break;
-            case "cinematic":
-                wp = "cinematic.jpg";
-                tint = 16777215;
-                break;
-            case "glass":
-                wp = "glass.jpg";
-                tint = 689407; // blue
-                break;
-            case "ruska":
-                wp = "ruska.jpg";
-                tint = 16766474; // amber/gold
-                break;
-            case "dussehra":
-                wp = "dussehra.jpg";
-                tint = 16766474;
-                break;
-            case "scenes":
-                wp = "01-dusk-peaks.jpg";
-                tint = 11489758; // purple
-                break;
+        File baseDir = getExternalFilesDir(null);
+        if (baseDir == null) return;
+
+        if ("default".equalsIgnoreCase(theme) || "none".equalsIgnoreCase(theme)) {
+            new File(baseDir, "config.json").delete();
+            new File(baseDir, "wallpaper.jpg").delete();
+            updateThemeRevision(baseDir);
+            themeChanged = true;
+            Toast.makeText(this, "Default theme restored", Toast.LENGTH_SHORT).show();
+            return;
         }
-        prefs.edit().putString("wallpaper", wp).putString("glass_tint", String.valueOf(tint)).apply();
-        // Update specs
-        for (RowSpec r : rows) {
-            if ("wallpaper".equals(r.key)) {
-                for (int i = 0; i < r.values.length; i++) {
-                    if (r.values[i].equalsIgnoreCase(wp)) {
-                        r.currentIndex = i;
-                        updateValueText(r);
-                        break;
-                    }
-                }
-            } else if ("glass_tint".equals(r.key)) {
-                for (int i = 0; i < r.values.length; i++) {
-                    if (r.values[i].equals(String.valueOf(tint))) {
-                        r.currentIndex = i;
-                        updateValueText(r);
-                        break;
+
+        File themeDir = new File(new File(baseDir, "themes"), theme);
+        if (!themeDir.exists() || !themeDir.isDirectory()) {
+            Toast.makeText(this, "Theme folder not found: " + theme, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        try {
+            File srcConfig = new File(themeDir, "config.json");
+            File dstConfig = new File(baseDir, "config.json");
+            if (srcConfig.exists()) {
+                copyFile(srcConfig, dstConfig);
+            } else {
+                dstConfig.delete();
+            }
+
+            File srcWall = new File(themeDir, "wallpaper.jpg");
+            File dstWall = new File(baseDir, "wallpaper.jpg");
+            if (srcWall.exists()) {
+                copyFile(srcWall, dstWall);
+            } else {
+                dstWall.delete();
+            }
+
+            File srcWallpapers = new File(themeDir, "wallpapers");
+            if (srcWallpapers.exists() && srcWallpapers.isDirectory()) {
+                File dstWallpapers = new File(baseDir, "wallpapers");
+                dstWallpapers.mkdirs();
+                File[] imgs = srcWallpapers.listFiles();
+                if (imgs != null) {
+                    for (File img : imgs) {
+                        if (img.isFile()) {
+                            copyFile(img, new File(dstWallpapers, img.getName()));
+                        }
                     }
                 }
             }
+
+            // Reset custom wallpaper to "none" so the theme's own background shows
+            prefs.edit().putString("wallpaper", "none").apply();
+            for (RowSpec r : rows) {
+                if ("wallpaper".equals(r.key)) {
+                    r.currentIndex = 0;
+                    updateValueText(r);
+                    break;
+                }
+            }
+
+            updateThemeRevision(baseDir);
+            themeChanged = true;
+            Toast.makeText(this, "Theme applied: " + theme, Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Failed to apply theme: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static void copyFile(File src, File dst) throws IOException {
+        try (InputStream in = new FileInputStream(src);
+             OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+        }
+    }
+
+    private void updateThemeRevision(File baseDir) {
+        try {
+            File revFile = new File(baseDir, "theme_revision");
+            try (FileWriter fw = new FileWriter(revFile)) {
+                fw.write(UUID.randomUUID().toString());
+            }
+        } catch (Throwable ignored) {}
+        SharedPreferences choices = getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE);
+        long nextRev = choices.getLong(Config.SETTINGS_REVISION_KEY, 0) + 1;
+        choices.edit().putLong(Config.SETTINGS_REVISION_KEY, nextRev).apply();
+    }
+
+    // --- Wallpaper Picker with Live Full-Screen Preview ---
+
+    private void openWallpaperPicker() {
+        isPickerOpen = true;
+        rowsScrollView.setVisibility(View.GONE);
+        pickerOverlay.setVisibility(View.VISIBLE);
+
+        initialWallpaper = prefs.getString("wallpaper", "none");
+        clearThumbnails();
+
+        File wpDir = new File(getExternalFilesDir(null), "wallpapers");
+        File[] files = null;
+        if (wpDir.exists() && wpDir.isDirectory()) {
+            files = wpDir.listFiles((dir, name) -> {
+                String n = name.toLowerCase();
+                return n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp");
+            });
+            if (files != null) {
+                Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            }
+        }
+
+        if (files == null || files.length == 0) {
+            pickerBottomBar.setVisibility(View.GONE);
+            String path = (wpDir != null) ? wpDir.getAbsolutePath() : "/sdcard/Android/data/com.gathin.tvhome/files/wallpapers";
+            pickerEmpty.setText("No wallpapers found\n" + path);
+            pickerEmpty.setVisibility(View.VISIBLE);
+            pickerEmpty.setFocusable(true);
+            pickerEmpty.requestFocus();
+            return;
+        }
+
+        pickerEmpty.setVisibility(View.GONE);
+        pickerBottomBar.setVisibility(View.VISIBLE);
+
+        final float density = getResources().getDisplayMetrics().density;
+        final int itemW = Math.round(160 * density);
+        final int itemH = Math.round(90 * density);
+        final int itemMargin = Math.round(12 * density);
+        final int totalItems = files.length + 1;
+
+        // Item 0: None (Pitch Black)
+        FrameLayout noneItem = createNoneThumbnail(itemW, itemH, itemMargin, totalItems);
+        pickerThumbnails.addView(noneItem);
+
+        View initialFocusView = "none".equalsIgnoreCase(initialWallpaper) ? noneItem : null;
+
+        for (int i = 0; i < files.length; i++) {
+            final File imgFile = files[i];
+            final int pos = i + 1;
+            FrameLayout item = createThumbnailItem(imgFile, itemW, itemH, itemMargin, pos, totalItems);
+            pickerThumbnails.addView(item);
+
+            if (imgFile.getName().equalsIgnoreCase(initialWallpaper)) {
+                initialFocusView = item;
+            }
+        }
+
+        if (initialFocusView != null) {
+            initialFocusView.requestFocus();
+        } else {
+            noneItem.requestFocus();
+        }
+    }
+
+    private FrameLayout createNoneThumbnail(int w, int h, int margin, int total) {
+        final FrameLayout item = new FrameLayout(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+        lp.setMargins(0, 0, margin, 0);
+        item.setLayoutParams(lp);
+        item.setFocusable(true);
+        item.setClickable(true);
+
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(6 * getResources().getDisplayMetrics().density);
+        bg.setColor(0xFF151820);
+        bg.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), 0x40FFFFFF);
+        item.setBackground(bg);
+
+        final TextView tv = new TextView(this);
+        tv.setText("None\n(Pitch Black)");
+        tv.setTextColor(0xFFCCCCCC);
+        tv.setTextSize(12);
+        tv.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams tLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        tv.setLayoutParams(tLp);
+        item.addView(tv);
+
+        item.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) {
+                bg.setStroke(Math.round(3 * getResources().getDisplayMetrics().density), 0xFF00E5FF);
+                bg.setColor(0xFF202838);
+                tv.setTextColor(0xFFFFFFFF);
+                pickerLabel.setText("Wallpaper (1/" + total + "): None (Pitch Black)");
+                showLivePreview(null);
+            } else {
+                bg.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), 0x40FFFFFF);
+                bg.setColor(0xFF151820);
+                tv.setTextColor(0xFFCCCCCC);
+            }
+        });
+
+        item.setOnClickListener(v -> {
+            applySelectedWallpaper("none");
+            closeWallpaperPicker(true);
+        });
+
+        item.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                    applySelectedWallpaper("none");
+                    closeWallpaperPicker(true);
+                    return true;
+                }
+            }
+            return false;
+        });
+
+        return item;
+    }
+
+    private FrameLayout createThumbnailItem(File imgFile, int w, int h, int margin, int pos, int total) {
+        final FrameLayout item = new FrameLayout(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+        lp.setMargins(0, 0, margin, 0);
+        item.setLayoutParams(lp);
+        item.setFocusable(true);
+        item.setClickable(true);
+
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(6 * getResources().getDisplayMetrics().density);
+        bg.setColor(0xFF101216);
+        bg.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), 0x40FFFFFF);
+        item.setBackground(bg);
+
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        FrameLayout.LayoutParams ivLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        int pad = Math.round(3 * getResources().getDisplayMetrics().density);
+        ivLp.setMargins(pad, pad, pad, pad);
+        iv.setLayoutParams(ivLp);
+
+        Bitmap thumb = decodeThumbnail(imgFile.getAbsolutePath(), w, h);
+        if (thumb != null) {
+            thumbnailBitmaps.add(thumb);
+            iv.setImageBitmap(thumb);
+        }
+        item.addView(iv);
+
+        item.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) {
+                bg.setStroke(Math.round(3 * getResources().getDisplayMetrics().density), 0xFF00E5FF);
+                pickerLabel.setText("Wallpaper (" + (pos + 1) + "/" + total + "): " + imgFile.getName());
+                showLivePreview(imgFile.getAbsolutePath());
+            } else {
+                bg.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), 0x40FFFFFF);
+            }
+        });
+
+        item.setOnClickListener(v -> {
+            applySelectedWallpaper(imgFile.getName());
+            closeWallpaperPicker(true);
+        });
+
+        item.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                    applySelectedWallpaper(imgFile.getName());
+                    closeWallpaperPicker(true);
+                    return true;
+                }
+            }
+            return false;
+        });
+
+        return item;
+    }
+
+    private void showLivePreview(String path) {
+        if (currentPreviewBitmap != null) {
+            currentPreviewBitmap.recycle();
+            currentPreviewBitmap = null;
+        }
+        if (path == null) {
+            wallpaperPreview.setImageDrawable(null);
+            wallpaperPreview.setVisibility(View.GONE);
+            return;
+        }
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        currentPreviewBitmap = decodeSampledBitmap(path, screenW, screenH);
+        if (currentPreviewBitmap != null) {
+            wallpaperPreview.setImageBitmap(currentPreviewBitmap);
+            wallpaperPreview.setVisibility(View.VISIBLE);
+        } else {
+            wallpaperPreview.setVisibility(View.GONE);
+        }
+    }
+
+    private void applySelectedWallpaper(String filename) {
+        prefs.edit().putString("wallpaper", filename).apply();
+        getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
+                .putString(Config.WALLPAPER_CHOICE_KEY, filename).apply();
+        Toast.makeText(this, "Wallpaper applied", Toast.LENGTH_SHORT).show();
+    }
+
+    private void closeWallpaperPicker(boolean applied) {
+        isPickerOpen = false;
+        if (currentPreviewBitmap != null) {
+            currentPreviewBitmap.recycle();
+            currentPreviewBitmap = null;
+        }
+        wallpaperPreview.setImageDrawable(null);
+        wallpaperPreview.setVisibility(View.GONE);
+
+        clearThumbnails();
+        pickerOverlay.setVisibility(View.GONE);
+        rowsScrollView.setVisibility(View.VISIBLE);
+
+        if (!applied) {
+            // Restore initial wallpaper choice
+            prefs.edit().putString("wallpaper", initialWallpaper).apply();
+            getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
+                    .putString(Config.WALLPAPER_CHOICE_KEY, initialWallpaper).apply();
+        }
+
+        // Update Wallpaper row display
+        String savedWp = prefs.getString("wallpaper", "none");
+        for (int i = 0; i < rows.size(); i++) {
+            RowSpec r = rows.get(i);
+            if ("wallpaper".equals(r.key)) {
+                for (int j = 0; j < r.values.length; j++) {
+                    if (r.values[j].equalsIgnoreCase(savedWp)) {
+                        r.currentIndex = j;
+                        updateValueText(r);
+                        break;
+                    }
+                }
+                if (rowsContainer.getChildCount() > i) {
+                    rowsContainer.getChildAt(i).requestFocus();
+                }
+                break;
+            }
+        }
+    }
+
+    private void clearThumbnails() {
+        for (Bitmap b : thumbnailBitmaps) {
+            if (b != null && !b.isRecycled()) {
+                b.recycle();
+            }
+        }
+        thumbnailBitmaps.clear();
+        pickerThumbnails.removeAllViews();
+    }
+
+    private Bitmap decodeThumbnail(String path, int reqW, int reqH) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, opts);
+            int sampleSize = 1;
+            while ((opts.outWidth / (sampleSize * 2) >= reqW) && (opts.outHeight / (sampleSize * 2) >= reqH)) {
+                sampleSize *= 2;
+            }
+            opts.inJustDecodeBounds = false;
+            opts.inSampleSize = Math.max(1, sampleSize);
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeFile(path, opts);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private Bitmap decodeSampledBitmap(String path, int reqW, int reqH) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, opts);
+            int sampleSize = 1;
+            while ((opts.outWidth / (sampleSize * 2) >= reqW) && (opts.outHeight / (sampleSize * 2) >= reqH)) {
+                sampleSize *= 2;
+            }
+            opts.inJustDecodeBounds = false;
+            opts.inSampleSize = Math.max(1, sampleSize);
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeFile(path, opts);
+        } catch (Throwable t) {
+            return null;
         }
     }
 
     @Override
     public void onBackPressed() {
-        setResult(RESULT_OK);
+        if (isPickerOpen) {
+            closeWallpaperPicker(false);
+            return;
+        }
+        setResult(RESULT_OK, new Intent().putExtra("recreate", themeChanged));
         super.onBackPressed();
     }
-}
 
+    @Override
+    protected void onDestroy() {
+        if (currentPreviewBitmap != null) {
+            currentPreviewBitmap.recycle();
+            currentPreviewBitmap = null;
+        }
+        clearThumbnails();
+        super.onDestroy();
+    }
+}
