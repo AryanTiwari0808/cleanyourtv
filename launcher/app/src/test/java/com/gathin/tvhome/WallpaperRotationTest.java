@@ -130,6 +130,42 @@ public class WallpaperRotationTest {
         assertTrue(WallpaperRotation.due(20 * minute, 10 * minute, 5 * minute));   // clock went back
     }
 
+    @Test
+    public void clockSetIgnoresTheEpochBootClock() {
+        assertFalse(WallpaperRotation.clockSet(0));
+        assertFalse(WallpaperRotation.clockSet(5L * 60 * 60 * 1000));            // 1970-01-01 05:30 IST at boot
+        assertFalse(WallpaperRotation.clockSet(WallpaperRotation.CLOCK_SET_AFTER - 1));
+        assertTrue(WallpaperRotation.clockSet(WallpaperRotation.CLOCK_SET_AFTER));
+        assertTrue(WallpaperRotation.clockSet(1_797_465_600_000L));               // 2026-12-17
+    }
+
+    @Test
+    public void forSetPicksTheCollectionAndFallsBackToTheMix() {
+        List<File> repo = Arrays.asList(new File("r1.jpg"), new File("r2.jpg"));
+        List<File> mine = Collections.singletonList(new File("m1.jpg"));
+        assertEquals(Arrays.asList("r1.jpg", "r2.jpg"),
+                names(WallpaperRotation.forSet(repo, mine, WallpaperRotation.SET_REPO)));
+        assertEquals(Collections.singletonList("m1.jpg"),
+                names(WallpaperRotation.forSet(repo, mine, WallpaperRotation.SET_MINE)));
+        assertEquals(Arrays.asList("m1.jpg", "r1.jpg", "r2.jpg"),
+                names(WallpaperRotation.forSet(repo, mine, WallpaperRotation.SET_MIX)));
+        assertEquals(Arrays.asList("m1.jpg", "r1.jpg", "r2.jpg"), names(WallpaperRotation.forSet(repo, mine, null)));
+        // An empty set plays the mix instead of leaving Home without a wallpaper.
+        assertEquals(Arrays.asList("r1.jpg", "r2.jpg"),
+                names(WallpaperRotation.forSet(repo, Collections.emptyList(), WallpaperRotation.SET_MINE)));
+    }
+
+    @Test
+    public void orientationDegreesFollowExif() {
+        assertEquals(0, WallpaperOrientation.degrees(1));
+        assertEquals(90, WallpaperOrientation.degrees(6));
+        assertEquals(180, WallpaperOrientation.degrees(3));
+        assertEquals(270, WallpaperOrientation.degrees(8));
+        assertEquals(0, WallpaperOrientation.degrees(0));
+        assertTrue(WallpaperOrientation.sideways(270));
+        assertFalse(WallpaperOrientation.sideways(180));
+    }
+
     private static List<String> names(List<File> files) {
         String[] out = new String[files.size()];
         for (int i = 0; i < out.length; i++) out[i] = files.get(i).getName();

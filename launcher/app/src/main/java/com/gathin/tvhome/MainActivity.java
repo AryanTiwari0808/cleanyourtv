@@ -152,8 +152,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private LinearLayout dockDots;
     private boolean layerSwitching;
     private DockDecoration dockDecoration;
-    private ImageView customWallpaper;
-    private Bitmap customWallpaperBitmap;
     private boolean arrangingApps;
     private int pickedUpIndex = -1;
     /** Cinematic top shelf (config.xml, cinematic_home): the focused dock app's artwork behind a larger shelf. */
@@ -515,7 +513,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         heroMeta = findViewById(R.id.heroMeta);
         heroDots = findViewById(R.id.heroDots);
         dockDots = findViewById(R.id.dockDots);
-        customWallpaper = findViewById(R.id.customWallpaper);
         heroArt = findViewById(R.id.heroArt);
         cinematic = cfg.cinematicHome;
         glowStyle = cfg.glowStyle;
@@ -1328,10 +1325,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (customWallpaperBitmap != null) {
-            customWallpaperBitmap.recycle();
-            customWallpaperBitmap = null;
-        }
         if (gameDay != null) gameDay.shutdown();
         unregisterReceiver(packageReceiver);
         wallpaperPlayer.close();
@@ -3862,55 +3855,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (btnInputs != null) setPillCompact(btnInputs, !btnInputs.hasFocus(), getString(R.string.inputs));
     }
 
-    private void applyCustomWallpaper(String wp) {
-        if (customWallpaper == null) return;
-        if (customWallpaperBitmap != null) {
-            customWallpaperBitmap.recycle();
-            customWallpaperBitmap = null;
-        }
-        if (wp == null || "none".equalsIgnoreCase(wp)) {
-            customWallpaper.setImageDrawable(null);
-            customWallpaper.setVisibility(View.GONE);
-            return;
-        }
-        File dir = getExternalFilesDir(null);
-        File file = dir != null ? new File(new File(dir, "wallpapers"), wp) : null;
-        if (file == null || !file.exists()) {
-            file = dir != null ? new File(dir, wp) : null;
-        }
-        if (file == null || !file.exists()) {
-            file = new File("/sdcard/Wallpapers", wp);
-        }
-        if (file == null || !file.exists()) {
-            file = new File(wp);
-        }
-        if (file != null && file.exists()) {
-            try {
-                android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
-                opts.inJustDecodeBounds = true;
-                android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
-
-                int screenW = getResources().getDisplayMetrics().widthPixels;
-                int screenH = getResources().getDisplayMetrics().heightPixels;
-                int sampleSize = 1;
-                while ((opts.outWidth / (sampleSize * 2) >= screenW)
-                        && (opts.outHeight / (sampleSize * 2) >= screenH)) {
-                    sampleSize *= 2;
-                }
-                opts.inJustDecodeBounds = false;
-                opts.inSampleSize = Math.max(1, sampleSize);
-                opts.inPreferredConfig = Bitmap.Config.RGB_565;
-                customWallpaperBitmap = android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
-                customWallpaper.setImageBitmap(customWallpaperBitmap);
-                customWallpaper.setVisibility(View.VISIBLE);
-            } catch (Throwable ignored) {
-                customWallpaper.setVisibility(View.GONE);
-            }
-        } else {
-            customWallpaper.setVisibility(View.GONE);
-        }
-    }
-
     private void applyCustomizations() {
         SharedPreferences prefs = getSharedPreferences("customize_prefs", MODE_PRIVATE);
 
@@ -3987,9 +3931,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             greeting.setVisibility(showGreeting ? View.VISIBLE : View.GONE);
         }
 
-        // 7. Wallpaper
-        String wp = prefs.getString("wallpaper", "none");
-        applyCustomWallpaper(wp);
+        // 7. Wallpaper: WallpaperPlayer shows it from Config (launcher_settings wallpaper_choice / wallpaper_set).
     }
 
     private void startArrangeApps() {

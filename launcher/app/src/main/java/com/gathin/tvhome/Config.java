@@ -43,6 +43,12 @@ final class Config {
     static final String ROWS_BELOW_DOCK_KEY = "rows_below_dock";
     static final String WALLPAPER_CHOICE_KEY = "wallpaper_choice";
     static final String DOCK_OPACITY_KEY = "dock_opacity";
+    /** The owner's own pictures, beside the theme's wallpapers/ collection (Customize, Wallpaper: My collection). */
+    static final String MY_WALLPAPERS_DIR = "my-wallpapers";
+    /** Which pictures rotate: WallpaperRotation.SET_MIX (default), SET_REPO or SET_MINE. */
+    static final String WALLPAPER_SET_KEY = "wallpaper_set";
+    /** Minutes between rotations chosen on the TV; overrides the theme's wallpaper_rotation_minutes. */
+    static final String WALLPAPER_MINUTES_KEY = "wallpaper_minutes";
     /**
      * Counts the changes made in Launcher settings. Home remembers the count it was built with and rebuilds on
      * resume when it differs, however the settings were left (see MainActivity#onResume).
@@ -646,6 +652,10 @@ final class Config {
         boolean wallpaperEnabled = json == null || bool(json, "wallpaper", true);
         if (!wallpaperEnabled) wallpaper = null;
         int rotationMinutes = json == null ? 0 : integer(json, "wallpaper_rotation_minutes", 0, 0, 1440);
+        // A rotation interval picked on the TV wins over the theme's, so applying a preset (cinematic rotates every
+        // minute, the default theme not at all) does not silently change how often the wallpaper moves.
+        int chosenMinutes = choices.getInt(WALLPAPER_MINUTES_KEY, -1);
+        if (chosenMinutes >= 1 && chosenMinutes <= 1440) rotationMinutes = chosenMinutes;
         int wallpaperDim = json == null ? 0 : integer(json, "wallpaper_dim", 0, 0, 90);
         int dockOpacity = json == null ? 100 : integer(json, "dock_opacity", 100, 30, 100);
         dockOpacity = chosenDockOpacity(choices.getInt(DOCK_OPACITY_KEY, -1), dockOpacity);
@@ -654,15 +664,20 @@ final class Config {
         // An unknown order must not silently change how an existing collection rotates.
         if (!WallpaperRotation.validOrder(wallpaperOrder)) wallpaperOrder = WallpaperRotation.ORDER_SHUFFLE;
         List<File> wallpapers = new ArrayList<>();
+        List<File> repoImages = dir == null ? Collections.emptyList()
+                : WallpaperRotation.images(new File(dir, "wallpapers"));
+        List<File> myImages = dir == null ? Collections.emptyList()
+                : WallpaperRotation.images(new File(dir, MY_WALLPAPERS_DIR));
         if (rotationMinutes > 0 && dir != null && wallpaperEnabled) {
-            wallpapers.addAll(WallpaperRotation.images(new File(dir, "wallpapers")));
+            wallpapers.addAll(WallpaperRotation.forSet(repoImages, myImages,
+                    choices.getString(WALLPAPER_SET_KEY, WallpaperRotation.SET_MIX)));
         }
         if (wallpapers.isEmpty() && wallpaper != null) wallpapers.add(wallpaper);
         // An on-TV wallpaper pick overrides the theme: a filename from the wallpapers/
         // collection, or "none". Unset means the theme decides (off by default).
         String wallpaperChoice = choices.getString(WALLPAPER_CHOICE_KEY, null);
-        List<File> chosen = WallpaperRotation.chosen(dir == null ? Collections.emptyList()
-                : WallpaperRotation.images(new File(dir, "wallpapers")), wallpaper, wallpaperChoice);
+        List<File> chosen = WallpaperRotation.chosen(
+                WallpaperRotation.forSet(repoImages, myImages, WallpaperRotation.SET_MIX), wallpaper, wallpaperChoice);
         if (chosen != null) {
             wallpapers.clear();
             wallpapers.addAll(chosen);

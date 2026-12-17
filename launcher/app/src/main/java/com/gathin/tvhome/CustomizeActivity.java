@@ -44,7 +44,9 @@ import java.util.UUID;
  * - Highlight style (Glass Slab, Thin Rim, Halo Glow)
  * - Clock (12-hour, 24-hour)
  * - Greeting (On, Off)
- * - Wallpaper (None / Wallpapers in getExternalFilesDir(null)/wallpapers/) - OK opens live preview picker
+ * - Wallpaper (Auto-rotate Mix / Repository / My collection, None, or one picture from wallpapers/ or
+ *   my-wallpapers/) - OK opens live preview picker
+ * - Rotate wallpaper every (5 minutes to 1 day)
  * - Theme Preset (Current / Aurora / Cinematic / Dussehra / Glass / Ruska / Scenes / etc.)
  * - Arrange Apps (Press OK to start arranging)
  */
@@ -64,6 +66,10 @@ public class CustomizeActivity extends Activity {
     private TextView pickerEmpty;
     private LinearLayout pickerThumbnails;
     private ImageView wallpaperPreview;
+    private HorizontalScrollView pickerScroll;
+    private File pendingPreview;
+    /** The full-screen preview decodes 150 ms after focus settles, so holding Right does not decode every picture. */
+    private final Runnable previewTask = () -> showLivePreview(pendingPreview);
 
     private boolean isPickerOpen = false;
     private boolean themeChanged = false;
@@ -112,7 +118,17 @@ public class CustomizeActivity extends Activity {
         pickerEmpty = findViewById(R.id.pickerEmpty);
         pickerThumbnails = findViewById(R.id.pickerThumbnails);
         wallpaperPreview = findViewById(R.id.wallpaperPreview);
+        pickerScroll = findViewById(R.id.pickerScrollView);
+        // The strip must never hold focus itself: its own arrow handling gave up on the next tile and kept focus,
+        // so Left / Right only scrolled and no wallpaper could be picked. The tiles move focus themselves.
+        pickerScroll.setFocusable(false);
 
+        // The interval row shows what Home uses. Unset, the theme decides (cinematic: every minute), which the row
+        // cannot show, so pin the hour the row displays once, and rebuild Home with it.
+        if (settings().getInt(Config.WALLPAPER_MINUTES_KEY, -1) <= 0) {
+            settings().edit().putInt(Config.WALLPAPER_MINUTES_KEY, 60).apply();
+            markHomeChanged();
+        }
         buildRowSpecs();
         renderRows();
     }
@@ -155,34 +171,21 @@ public class CustomizeActivity extends Activity {
                 new String[]{"On", "Off"},
                 new String[]{"true", "false"}));
 
-        // 8. Wallpaper (scan external wallpapers folder)
+        // 8. Wallpaper: three rotation modes, None, then single pictures (mine first, then the repository's)
         List<String> wpLabels = new ArrayList<>();
         List<String> wpValues = new ArrayList<>();
-        wpLabels.add("None (Pitch Black)");
-        wpValues.add("none");
-
-        File wpDir = new File(getExternalFilesDir(null), "wallpapers");
-        if (wpDir.exists() && wpDir.isDirectory()) {
-            File[] files = wpDir.listFiles((dir, name) -> {
-                String n = name.toLowerCase();
-                return n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp");
-            });
-            if (files != null) {
-                Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
-                for (File f : files) {
-                    wpLabels.add(f.getName());
-                    wpValues.add(f.getName());
-                }
-            }
-        }
-        File singleWp = new File(getExternalFilesDir(null), "wallpaper.jpg");
-        if (singleWp.exists() && singleWp.isFile()) {
-            wpLabels.add(1, "Theme wallpaper (wallpaper.jpg)");
-            wpValues.add(1, "wallpaper.jpg");
+        for (String[] option : wallpaperOptions()) {
+            wpLabels.add(option[0]);
+            wpValues.add(option[1]);
         }
         rows.add(new RowSpec("wallpaper", "Wallpaper (OK to preview)",
                 wpLabels.toArray(new String[0]),
                 wpValues.toArray(new String[0])));
+
+        // 8b. How often the auto-rotate modes change the picture (overrides the theme's interval)
+        rows.add(new RowSpec(Config.WALLPAPER_MINUTES_KEY, "Rotate wallpaper every",
+                new String[]{"5 minutes", "15 minutes", "30 minutes", "1 hour", "2 hours", "6 hours", "1 day"},
+                new String[]{"5", "15", "30", "60", "120", "360", "1440"}));
 
         // 9. Theme Presets (from themes folder on TV)
         List<String> themeLabels = new ArrayList<>();
@@ -231,6 +234,11 @@ public class CustomizeActivity extends Activity {
             // Load saved value
             if (!spec.isAction) {
                 String saved = prefs.getString(spec.key, spec.values[0]);
+                if ("wallpaper".equals(spec.key)) {
+                    saved = currentWallpaperValue();
+                } else if (Config.WALLPAPER_MINUTES_KEY.equals(spec.key)) {
+                    saved = String.valueOf(currentRotationMinutes());
+                }
                 if ("name_position".equals(spec.key) && "below".equals(saved)) {
                     saved = "below_selected";
                 }
@@ -341,9 +349,78 @@ public class CustomizeActivity extends Activity {
         if ("theme_preset".equals(spec.key)) {
             applyPresetTheme(val);
         } else if ("wallpaper".equals(spec.key)) {
-            getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
-                    .putString(Config.WALLPAPER_CHOICE_KEY, val).apply();
+            applyWallpaperValue(val);
+        } else if (Config.WALLPAPER_MINUTES_KEY.equals(spec.key)) {
+            settings().edit().putInt(Config.WALLPAPER_MINUTES_KEY, Integer.parseInt(val)).apply();
+            markHomeChanged();
         }
+    }
+
+    // --- Wallpaper choice: one source of truth, launcher_settings, which Config reads when Home is built ---
+
+    private static final String ROTATE_PREFIX = "rotate:";
+
+    private SharedPreferences settings() {
+        return getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE);
+    }
+
+    private File repoWallpaperDir() {
+        return new File(getExternalFilesDir(null), "wallpapers");
+    }
+
+    private File myWallpaperDir() {
+        return new File(getExternalFilesDir(null), Config.MY_WALLPAPERS_DIR);
+    }
+
+    /** {label, value} for every wallpaper choice, in the order the row and the picker show them. */
+    private List<String[]> wallpaperOptions() {
+        List<String[]> options = new ArrayList<>();
+        options.add(new String[]{"Auto-rotate: Mix (mine + repository)", ROTATE_PREFIX + WallpaperRotation.SET_MIX});
+        options.add(new String[]{"Auto-rotate: Repository originals", ROTATE_PREFIX + WallpaperRotation.SET_REPO});
+        options.add(new String[]{"Auto-rotate: My collection", ROTATE_PREFIX + WallpaperRotation.SET_MINE});
+        options.add(new String[]{"None (Pitch Black)", WallpaperRotation.CHOICE_NONE});
+        for (File f : WallpaperRotation.images(myWallpaperDir())) {
+            options.add(new String[]{"Mine: " + f.getName(), f.getName()});
+        }
+        for (File f : WallpaperRotation.images(repoWallpaperDir())) {
+            options.add(new String[]{"Repository: " + f.getName(), f.getName()});
+        }
+        return options;
+    }
+
+    private String currentWallpaperValue() {
+        String choice = settings().getString(Config.WALLPAPER_CHOICE_KEY, null);
+        if (choice != null) return choice;
+        return ROTATE_PREFIX + settings().getString(Config.WALLPAPER_SET_KEY, WallpaperRotation.SET_MIX);
+    }
+
+    private int currentRotationMinutes() {
+        int chosen = settings().getInt(Config.WALLPAPER_MINUTES_KEY, -1);
+        return chosen > 0 ? chosen : 60;
+    }
+
+    /** A rotation mode clears the single-picture choice; a picture or None sets it. Home rebuilds either way. */
+    private void applyWallpaperValue(String val) {
+        SharedPreferences.Editor editor = settings().edit();
+        if (val.startsWith(ROTATE_PREFIX)) {
+            editor.remove(Config.WALLPAPER_CHOICE_KEY)
+                    .putString(Config.WALLPAPER_SET_KEY, val.substring(ROTATE_PREFIX.length()));
+            // Rotation needs an interval: keep the chosen one, or start at an hour when none was ever chosen.
+            if (settings().getInt(Config.WALLPAPER_MINUTES_KEY, -1) <= 0) {
+                editor.putInt(Config.WALLPAPER_MINUTES_KEY, 60);
+            }
+        } else {
+            editor.putString(Config.WALLPAPER_CHOICE_KEY, val);
+        }
+        editor.apply();
+        markHomeChanged();
+    }
+
+    /** Home rebuilds from Config when Customize closes (result) and on resume (the settings change count). */
+    private void markHomeChanged() {
+        themeChanged = true;
+        long next = settings().getLong(Config.SETTINGS_REVISION_KEY, 0) + 1;
+        settings().edit().putLong(Config.SETTINGS_REVISION_KEY, next).apply();
     }
 
     private void applyPresetTheme(String theme) {
@@ -382,29 +459,13 @@ public class CustomizeActivity extends Activity {
                 dstWall.delete();
             }
 
-            File srcWallpapers = new File(themeDir, "wallpapers");
-            if (srcWallpapers.exists() && srcWallpapers.isDirectory()) {
-                File dstWallpapers = new File(baseDir, "wallpapers");
-                dstWallpapers.mkdirs();
-                File[] imgs = srcWallpapers.listFiles();
-                if (imgs != null) {
-                    for (File img : imgs) {
-                        if (img.isFile()) {
-                            copyFile(img, new File(dstWallpapers, img.getName()));
-                        }
-                    }
-                }
-            }
+            // A theme's wallpapers/ collection is not copied: wallpapers/ holds the curated Repository set (every
+            // theme's pictures, renamed so two themes' 001.jpg do not overwrite each other), and copying would add
+            // duplicates to the Repository and Mix rotations.
 
-            // Reset custom wallpaper to "none" so the theme's own background shows
-            prefs.edit().putString("wallpaper", "none").apply();
-            for (RowSpec r : rows) {
-                if ("wallpaper".equals(r.key)) {
-                    r.currentIndex = 0;
-                    updateValueText(r);
-                    break;
-                }
-            }
+            // Drop a single-picture pick so the theme's own wallpaper (or the chosen rotation mode) shows.
+            settings().edit().remove(Config.WALLPAPER_CHOICE_KEY).apply();
+            selectRowValue("wallpaper", currentWallpaperValue());
 
             updateThemeRevision(baseDir);
             themeChanged = true;
@@ -439,197 +500,164 @@ public class CustomizeActivity extends Activity {
 
     // --- Wallpaper Picker with Live Full-Screen Preview ---
 
+    /** One picker tile: a rotation mode or None (text), or a picture (thumbnail). */
+    private static final class PickerEntry {
+        final String label;
+        final String value;
+        final File file;
+
+        PickerEntry(String label, String value, File file) {
+            this.label = label;
+            this.value = value;
+            this.file = file;
+        }
+    }
+
     private void openWallpaperPicker() {
         isPickerOpen = true;
         rowsScrollView.setVisibility(View.GONE);
         pickerOverlay.setVisibility(View.VISIBLE);
-
-        initialWallpaper = prefs.getString("wallpaper", "none");
-        clearThumbnails();
-
-        File wpDir = new File(getExternalFilesDir(null), "wallpapers");
-        File[] files = null;
-        if (wpDir.exists() && wpDir.isDirectory()) {
-            files = wpDir.listFiles((dir, name) -> {
-                String n = name.toLowerCase();
-                return n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp");
-            });
-            if (files != null) {
-                Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
-            }
-        }
-
-        if (files == null || files.length == 0) {
-            pickerBottomBar.setVisibility(View.GONE);
-            String path = (wpDir != null) ? wpDir.getAbsolutePath() : "/sdcard/Android/data/com.gathin.tvhome/files/wallpapers";
-            pickerEmpty.setText("No wallpapers found\n" + path);
-            pickerEmpty.setVisibility(View.VISIBLE);
-            pickerEmpty.setFocusable(true);
-            pickerEmpty.requestFocus();
-            return;
-        }
-
         pickerEmpty.setVisibility(View.GONE);
         pickerBottomBar.setVisibility(View.VISIBLE);
+
+        initialWallpaper = currentWallpaperValue();
+        clearThumbnails();
+
+        List<PickerEntry> entries = new ArrayList<>();
+        for (String[] option : wallpaperOptions()) {
+            String value = option[1];
+            File file = null;
+            if (!value.startsWith(ROTATE_PREFIX) && !WallpaperRotation.CHOICE_NONE.equals(value)) {
+                file = new File(option[0].startsWith("Mine: ") ? myWallpaperDir() : repoWallpaperDir(), value);
+            }
+            entries.add(new PickerEntry(option[0], value, file));
+        }
 
         final float density = getResources().getDisplayMetrics().density;
         final int itemW = Math.round(160 * density);
         final int itemH = Math.round(90 * density);
         final int itemMargin = Math.round(12 * density);
-        final int totalItems = files.length + 1;
+        final int total = entries.size();
 
-        // Item 0: None (Pitch Black)
-        FrameLayout noneItem = createNoneThumbnail(itemW, itemH, itemMargin, totalItems);
-        pickerThumbnails.addView(noneItem);
-
-        View initialFocusView = "none".equalsIgnoreCase(initialWallpaper) ? noneItem : null;
-
-        for (int i = 0; i < files.length; i++) {
-            final File imgFile = files[i];
-            final int pos = i + 1;
-            FrameLayout item = createThumbnailItem(imgFile, itemW, itemH, itemMargin, pos, totalItems);
+        View initialFocusView = null;
+        for (int i = 0; i < total; i++) {
+            PickerEntry entry = entries.get(i);
+            FrameLayout item = createPickerItem(entry, itemW, itemH, itemMargin, i, total);
             pickerThumbnails.addView(item);
-
-            if (imgFile.getName().equalsIgnoreCase(initialWallpaper)) {
+            if (initialFocusView == null && entry.value.equalsIgnoreCase(initialWallpaper)) {
                 initialFocusView = item;
             }
         }
+        if (initialFocusView == null) initialFocusView = pickerThumbnails.getChildAt(0);
+        initialFocusView.requestFocus();
+        final View focusTarget = initialFocusView;
+        pickerScroll.post(() -> pickerScroll.scrollTo(Math.max(0,
+                focusTarget.getLeft() + focusTarget.getWidth() / 2 - pickerScroll.getWidth() / 2), 0));
+    }
 
-        if (initialFocusView != null) {
-            initialFocusView.requestFocus();
+    private FrameLayout createPickerItem(PickerEntry entry, int w, int h, int margin, int index, int total) {
+        final float density = getResources().getDisplayMetrics().density;
+        final FrameLayout item = new FrameLayout(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+        lp.setMargins(0, 0, margin, 0);
+        item.setLayoutParams(lp);
+        item.setFocusable(true);
+        item.setClickable(true);
+
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(6 * density);
+        bg.setColor(entry.file == null ? 0xFF151820 : 0xFF101216);
+        bg.setStroke(Math.round(2 * density), 0x40FFFFFF);
+        item.setBackground(bg);
+
+        final TextView text;
+        if (entry.file == null) {
+            text = new TextView(this);
+            text.setText(entry.label.replace("Auto-rotate: ", "Auto-rotate\n"));
+            text.setTextColor(0xFFCCCCCC);
+            text.setTextSize(12);
+            text.setGravity(Gravity.CENTER);
+            int pad = Math.round(6 * density);
+            text.setPadding(pad, pad, pad, pad);
+            item.addView(text, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         } else {
-            noneItem.requestFocus();
+            text = null;
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            FrameLayout.LayoutParams ivLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            int pad = Math.round(3 * density);
+            ivLp.setMargins(pad, pad, pad, pad);
+            Bitmap thumb = decodeUpright(entry.file, w, h);
+            if (thumb != null) {
+                thumbnailBitmaps.add(thumb);
+                iv.setImageBitmap(thumb);
+            }
+            item.addView(iv, ivLp);
         }
-    }
-
-    private FrameLayout createNoneThumbnail(int w, int h, int margin, int total) {
-        final FrameLayout item = new FrameLayout(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
-        lp.setMargins(0, 0, margin, 0);
-        item.setLayoutParams(lp);
-        item.setFocusable(true);
-        item.setClickable(true);
-
-        final GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(6 * getResources().getDisplayMetrics().density);
-        bg.setColor(0xFF151820);
-        bg.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), 0x40FFFFFF);
-        item.setBackground(bg);
-
-        final TextView tv = new TextView(this);
-        tv.setText("None\n(Pitch Black)");
-        tv.setTextColor(0xFFCCCCCC);
-        tv.setTextSize(12);
-        tv.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams tLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        tv.setLayoutParams(tLp);
-        item.addView(tv);
 
         item.setOnFocusChangeListener((v, hasFocus) -> {
             if (hasFocus) {
-                bg.setStroke(Math.round(3 * getResources().getDisplayMetrics().density), 0xFF00E5FF);
-                bg.setColor(0xFF202838);
-                tv.setTextColor(0xFFFFFFFF);
-                pickerLabel.setText("Wallpaper (1/" + total + "): None (Pitch Black)");
-                showLivePreview(null);
+                bg.setStroke(Math.round(3 * density), 0xFF00E5FF);
+                if (text != null) {
+                    bg.setColor(0xFF202838);
+                    text.setTextColor(0xFFFFFFFF);
+                }
+                pickerLabel.setText("Wallpaper (" + (index + 1) + "/" + total + "): " + entry.label);
+                pendingPreview = entry.file;
+                wallpaperPreview.removeCallbacks(previewTask);
+                wallpaperPreview.postDelayed(previewTask, 150);
             } else {
-                bg.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), 0x40FFFFFF);
-                bg.setColor(0xFF151820);
-                tv.setTextColor(0xFFCCCCCC);
+                bg.setStroke(Math.round(2 * density), 0x40FFFFFF);
+                if (text != null) {
+                    bg.setColor(0xFF151820);
+                    text.setTextColor(0xFFCCCCCC);
+                }
             }
         });
 
         item.setOnClickListener(v -> {
-            applySelectedWallpaper("none");
-            closeWallpaperPicker(true);
+            applySelectedWallpaper(entry.value);
+            closeWallpaperPicker();
         });
-
         item.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
-                    applySelectedWallpaper("none");
-                    closeWallpaperPicker(true);
-                    return true;
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                applySelectedWallpaper(entry.value);
+                closeWallpaperPicker();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                int next = index + (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
+                if (next >= 0 && next < pickerThumbnails.getChildCount()) {
+                    View target = pickerThumbnails.getChildAt(next);
+                    target.requestFocus();
+                    int x = target.getLeft() + target.getWidth() / 2 - pickerScroll.getWidth() / 2;
+                    pickerScroll.smoothScrollTo(Math.max(0, x), 0);
+                    v.playSoundEffect(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                            ? SoundEffectConstants.NAVIGATION_RIGHT : SoundEffectConstants.NAVIGATION_LEFT);
                 }
+                return true;   // the ends of the strip stay put instead of handing focus to the strip
             }
             return false;
         });
-
         return item;
     }
 
-    private FrameLayout createThumbnailItem(File imgFile, int w, int h, int margin, int pos, int total) {
-        final FrameLayout item = new FrameLayout(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
-        lp.setMargins(0, 0, margin, 0);
-        item.setLayoutParams(lp);
-        item.setFocusable(true);
-        item.setClickable(true);
-
-        final GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(6 * getResources().getDisplayMetrics().density);
-        bg.setColor(0xFF101216);
-        bg.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), 0x40FFFFFF);
-        item.setBackground(bg);
-
-        ImageView iv = new ImageView(this);
-        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        FrameLayout.LayoutParams ivLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        int pad = Math.round(3 * getResources().getDisplayMetrics().density);
-        ivLp.setMargins(pad, pad, pad, pad);
-        iv.setLayoutParams(ivLp);
-
-        Bitmap thumb = decodeThumbnail(imgFile.getAbsolutePath(), w, h);
-        if (thumb != null) {
-            thumbnailBitmaps.add(thumb);
-            iv.setImageBitmap(thumb);
-        }
-        item.addView(iv);
-
-        item.setOnFocusChangeListener((v, hasFocus) -> {
-            if (hasFocus) {
-                bg.setStroke(Math.round(3 * getResources().getDisplayMetrics().density), 0xFF00E5FF);
-                pickerLabel.setText("Wallpaper (" + (pos + 1) + "/" + total + "): " + imgFile.getName());
-                showLivePreview(imgFile.getAbsolutePath());
-            } else {
-                bg.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), 0x40FFFFFF);
-            }
-        });
-
-        item.setOnClickListener(v -> {
-            applySelectedWallpaper(imgFile.getName());
-            closeWallpaperPicker(true);
-        });
-
-        item.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
-                    applySelectedWallpaper(imgFile.getName());
-                    closeWallpaperPicker(true);
-                    return true;
-                }
-            }
-            return false;
-        });
-
-        return item;
-    }
-
-    private void showLivePreview(String path) {
+    private void showLivePreview(File file) {
         if (currentPreviewBitmap != null) {
+            wallpaperPreview.setImageDrawable(null);
             currentPreviewBitmap.recycle();
             currentPreviewBitmap = null;
         }
-        if (path == null) {
-            wallpaperPreview.setImageDrawable(null);
+        if (file == null) {
             wallpaperPreview.setVisibility(View.GONE);
             return;
         }
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        currentPreviewBitmap = decodeSampledBitmap(path, screenW, screenH);
+        currentPreviewBitmap = decodeUpright(file, screenW, screenH);
         if (currentPreviewBitmap != null) {
             wallpaperPreview.setImageBitmap(currentPreviewBitmap);
             wallpaperPreview.setVisibility(View.VISIBLE);
@@ -638,68 +666,73 @@ public class CustomizeActivity extends Activity {
         }
     }
 
-    private void applySelectedWallpaper(String filename) {
-        prefs.edit().putString("wallpaper", filename).apply();
-        getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
-                .putString(Config.WALLPAPER_CHOICE_KEY, filename).apply();
-        Toast.makeText(this, "Wallpaper applied", Toast.LENGTH_SHORT).show();
+    private void applySelectedWallpaper(String value) {
+        applyWallpaperValue(value);
+        Toast.makeText(this, value.startsWith(ROTATE_PREFIX) ? "Auto-rotate on" : "Wallpaper applied",
+                Toast.LENGTH_SHORT).show();
     }
 
-    private void closeWallpaperPicker(boolean applied) {
+    /** Closes the picker; Back changes nothing (nothing is saved until OK), OK has already saved. */
+    private void closeWallpaperPicker() {
         isPickerOpen = false;
+        wallpaperPreview.removeCallbacks(previewTask);
+        pendingPreview = null;
         if (currentPreviewBitmap != null) {
+            wallpaperPreview.setImageDrawable(null);
             currentPreviewBitmap.recycle();
             currentPreviewBitmap = null;
         }
-        wallpaperPreview.setImageDrawable(null);
         wallpaperPreview.setVisibility(View.GONE);
 
         clearThumbnails();
         pickerOverlay.setVisibility(View.GONE);
         rowsScrollView.setVisibility(View.VISIBLE);
 
-        if (!applied) {
-            // Restore initial wallpaper choice
-            prefs.edit().putString("wallpaper", initialWallpaper).apply();
-            getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
-                    .putString(Config.WALLPAPER_CHOICE_KEY, initialWallpaper).apply();
-        }
-
-        // Update Wallpaper row display
-        String savedWp = prefs.getString("wallpaper", "none");
-        for (int i = 0; i < rows.size(); i++) {
-            RowSpec r = rows.get(i);
-            if ("wallpaper".equals(r.key)) {
-                for (int j = 0; j < r.values.length; j++) {
-                    if (r.values[j].equalsIgnoreCase(savedWp)) {
-                        r.currentIndex = j;
-                        updateValueText(r);
-                        break;
-                    }
-                }
-                if (rowsContainer.getChildCount() > i) {
-                    rowsContainer.getChildAt(i).requestFocus();
-                }
-                break;
-            }
+        int index = selectRowValue("wallpaper", currentWallpaperValue());
+        if (index >= 0 && rowsContainer.getChildCount() > index) {
+            rowsContainer.getChildAt(index).requestFocus();
         }
     }
 
+    /** Shows {@code value} on the row with {@code key}; returns the row's index, or -1. */
+    private int selectRowValue(String key, String value) {
+        for (int i = 0; i < rows.size(); i++) {
+            RowSpec r = rows.get(i);
+            if (!key.equals(r.key)) continue;
+            for (int j = 0; j < r.values.length; j++) {
+                if (r.values[j].equalsIgnoreCase(value)) {
+                    r.currentIndex = j;
+                    if (r.valueView != null) updateValueText(r);
+                    break;
+                }
+            }
+            return i;
+        }
+        return -1;
+    }
+
     private void clearThumbnails() {
+        pickerThumbnails.removeAllViews();
         for (Bitmap b : thumbnailBitmaps) {
             if (b != null && !b.isRecycled()) {
                 b.recycle();
             }
         }
         thumbnailBitmaps.clear();
-        pickerThumbnails.removeAllViews();
     }
 
-    private Bitmap decodeThumbnail(String path, int reqW, int reqH) {
+    /** Decodes a picture about reqW x reqH and turned upright by its EXIF orientation (phone photos). */
+    private Bitmap decodeUpright(File file, int reqW, int reqH) {
         try {
+            int degrees = WallpaperOrientation.degrees(file);
+            if (WallpaperOrientation.sideways(degrees)) {
+                int swap = reqW;
+                reqW = reqH;
+                reqH = swap;
+            }
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(path, opts);
+            BitmapFactory.decodeFile(file.getPath(), opts);
             int sampleSize = 1;
             while ((opts.outWidth / (sampleSize * 2) >= reqW) && (opts.outHeight / (sampleSize * 2) >= reqH)) {
                 sampleSize *= 2;
@@ -707,25 +740,7 @@ public class CustomizeActivity extends Activity {
             opts.inJustDecodeBounds = false;
             opts.inSampleSize = Math.max(1, sampleSize);
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
-            return BitmapFactory.decodeFile(path, opts);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private Bitmap decodeSampledBitmap(String path, int reqW, int reqH) {
-        try {
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(path, opts);
-            int sampleSize = 1;
-            while ((opts.outWidth / (sampleSize * 2) >= reqW) && (opts.outHeight / (sampleSize * 2) >= reqH)) {
-                sampleSize *= 2;
-            }
-            opts.inJustDecodeBounds = false;
-            opts.inSampleSize = Math.max(1, sampleSize);
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
-            return BitmapFactory.decodeFile(path, opts);
+            return WallpaperOrientation.apply(BitmapFactory.decodeFile(file.getPath(), opts), degrees);
         } catch (Throwable t) {
             return null;
         }
@@ -734,7 +749,7 @@ public class CustomizeActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (isPickerOpen) {
-            closeWallpaperPicker(false);
+            closeWallpaperPicker();
             return;
         }
         setResult(RESULT_OK, new Intent().putExtra("recreate", themeChanged));
@@ -743,6 +758,7 @@ public class CustomizeActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        wallpaperPreview.removeCallbacks(previewTask);
         if (currentPreviewBitmap != null) {
             currentPreviewBitmap.recycle();
             currentPreviewBitmap = null;

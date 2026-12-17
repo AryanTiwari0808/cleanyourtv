@@ -82,6 +82,31 @@ final class WallpaperRotation {
         return ORDER_SEQUENTIAL.equals(order) ? next(images, previous) : pick(images, previous, random);
     }
 
+    /** 2024-01-01T00:00Z. Some boards (MediaTek MT5886) start at the 1970 epoch until the network time arrives. */
+    static final long CLOCK_SET_AFTER = 1_704_067_200_000L;
+
+    /**
+     * Whether the wall clock holds a real time yet. Before that, a rotation must neither change the picture (the
+     * clock looks like it went back) nor save the 1970 time, or the picture changes again as soon as the clock is set.
+     */
+    static boolean clockSet(long now) {
+        return now >= CLOCK_SET_AFTER;
+    }
+
+    /** On-TV rotation sets (Customize, Wallpaper): the theme's collection, the owner's own folder, or both. */
+    static final String SET_MIX = "mix";
+    static final String SET_REPO = "repo";
+    static final String SET_MINE = "mine";
+
+    /** The pictures a rotation set plays; a set with no pictures falls back to the mix. */
+    static List<File> forSet(List<File> repo, List<File> mine, String set) {
+        if (SET_REPO.equals(set) && !repo.isEmpty()) return new ArrayList<>(repo);
+        if (SET_MINE.equals(set) && !mine.isEmpty()) return new ArrayList<>(mine);
+        List<File> mix = new ArrayList<>(mine);
+        mix.addAll(repo);
+        return mix;
+    }
+
     static boolean due(long previous, long now, long interval) {
         // The minute tick is a Handler postDelayed, so it drifts by tens of milliseconds and often lands a few
         // hundred short of the interval. Compared exactly, that pass is skipped and the picture waits a whole
